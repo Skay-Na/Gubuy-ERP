@@ -621,28 +621,38 @@ function Update-DeployLogHtml {
 }
 
 function Confirm-RemoteVersion {
-  # 部署后校验生产 /api/version 返回的 commit 与本次构建一致（容器刚启动可能未就绪，重试 3 次）
+  # 部署后校验生产 /api/version 返回的 commit 与本次构建一致。
+  # 在软路由上用 busybox wget 轮询（Go 后端起来较慢，本地 PS 直连曾 12s 窗口全失败）；
+  # 远端单次 SSH 往返内循环 8 次 × 3s，避免 PowerShell Invoke-WebRequest 的怪异连接错误。
   param([string]$ExpectedCommit)
   $bare = $ExpectedCommit -replace '-dirty$', ''
-  for ($attempt = 1; $attempt -le 3; $attempt++) {
-    try {
-      $resp = Invoke-WebRequest -Uri "http://$($script:RouterIp):8080/api/version" -UseBasicParsing -TimeoutSec 8
-      $json = $resp.Content | ConvertFrom-Json
-      $got = "$($json.data.commit)"
-      if (($got -replace '-dirty$', '') -eq $bare) {
-        Write-Info "版本接口校验通过：生产 /api/version = $got"
-        return
-      }
+  $probeScript = @'
+resp=""
+for i in 1 2 3 4 5 6 7 8; do
+  resp=$(wget -q -O - -T 3 http://127.0.0.1:8080/api/version 2>/dev/null) && break
+  sleep 3
+done
+echo "VERSION_RESP=$resp"
+'@
+  $out = Invoke-RemoteScript -Script $probeScript -Capture
+  $resp = ""
+  foreach ($line in @($out)) {
+    if ("$line" -match '^VERSION_RESP=(.+)$') { $resp = $Matches[1].Trim() }
+  }
+  if (-not $resp) {
+    Write-WarnMsg "约 24 秒内未探到版本接口（容器可能仍在启动），请稍后人工核对 http://$($script:RouterIp):8080/api/version。"
+    return
+  }
+  try {
+    $json = $resp | ConvertFrom-Json
+    $got = "$($json.data.commit)"
+    if (($got -replace '-dirty$', '') -eq $bare) {
+      Write-Info "版本接口校验通过：生产 /api/version = $got"
+    } else {
       Write-WarnMsg "版本接口返回 $got，与期望 $bare 不一致。"
-      return
-    } catch {
-      if ($attempt -lt 3) {
-        Write-Info "版本接口未就绪（第 $attempt 次尝试失败），2 秒后重试…"
-        Start-Sleep -Seconds 2
-      } else {
-        Write-WarnMsg "无法访问生产版本接口（$($_.Exception.Message)），请稍后人工核对 http://$($script:RouterIp):8080/api/version。"
-      }
     }
+  } catch {
+    Write-WarnMsg "版本接口响应无法解析：$resp"
   }
 }
 
@@ -924,11 +934,13 @@ try {
   Write-Step "3/6 构建 Docker 镜像：app（目标架构 $AppPlatform）"
   # 注：本机 docker compose build 不支持 --platform，改用 buildx；
   # --load 把构建结果载入本地镜像存储（默认 buildx 结果只存构建缓存）。
+  # --provenance=false：不需要构建溯源清单，省去 attestation manifest（镜像包更小、
+  #   远端 load 更快），也消除「git was not found in PATH」的 provenance 警告。
   Write-Info "注入版本戳：GIT_COMMIT=$($script:GitCommit)"
-  & docker buildx build --platform $AppPlatform --build-arg "GIT_COMMIT=$($script:GitCommit)" --load -t $AppImage .
+  & docker buildx build --platform $AppPlatform --provenance=false --build-arg "GIT_COMMIT=$($script:GitCommit)" --load -t $AppImage .
   if ($LASTEXITCODE -ne 0) {
     Write-WarnMsg "常规构建失败，尝试 --pull=false（适合网络较差但本地已有基础镜像的情况）..."
-    & docker buildx build --platform $AppPlatform --build-arg "GIT_COMMIT=$($script:GitCommit)" --pull=false --load -t $AppImage .
+    & docker buildx build --platform $AppPlatform --provenance=false --build-arg "GIT_COMMIT=$($script:GitCommit)" --pull=false --load -t $AppImage .
     if ($LASTEXITCODE -ne 0) { Write-Fail "Docker 镜像构建失败。" }
   }
   # 构建后立刻校验镜像架构，防止把 amd64 镜像推上 arm64 软路由

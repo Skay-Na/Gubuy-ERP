@@ -59,11 +59,6 @@ RUN --mount=type=cache,target=/root/.npm \
 # 运行镜像需要 node 运行时承载 agent-service，因此基镜像从 alpine 换为 node:20-alpine
 FROM node:20-alpine
 
-# 构建时由部署脚本注入 git 短哈希（+ -dirty 后缀），/api/version 返回该值，
-# 用于核对「生产到底跑的是哪个提交」
-ARG GIT_COMMIT=unknown
-ENV APP_GIT_COMMIT=${GIT_COMMIT}
-
 # 安装必要库、mysql 客户端及时间数据，并创建非特权用户
 # apk 源换国内镜像（dl-cdn.alpinelinux.org 直连偶发 I/O 错误）
 RUN sed -i 's/dl-cdn.alpinelinux.org/mirrors.aliyun.com/g' /etc/apk/repositories && \
@@ -74,6 +69,13 @@ RUN sed -i 's/dl-cdn.alpinelinux.org/mirrors.aliyun.com/g' /etc/apk/repositories
 
 WORKDIR /home/appuser
 ENV TZ=Asia/Shanghai
+
+# 构建时由部署脚本注入 git 短哈希（+ -dirty 后缀），/api/version 返回该值，
+# 用于核对「生产到底跑的是哪个提交」。
+# 注意：ARG 必须放在 apk 安装层之后——每次部署 commit 都会变，若放前面会把
+# apk 层缓存打穿，实测每次部署白跑 17s 的 apk add。
+ARG GIT_COMMIT=unknown
+ENV APP_GIT_COMMIT=${GIT_COMMIT}
 
 # 从前端构建阶段复制编译后的文件
 COPY --from=frontend-builder --chown=appuser:appuser /app/dist ./dist
