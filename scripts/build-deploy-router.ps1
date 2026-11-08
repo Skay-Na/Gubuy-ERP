@@ -131,8 +131,8 @@ Set-ConfFromEnv "SshConnectTimeout"       "SSH_CONNECT_TIMEOUT"       "3"
 Set-ConfFromEnv "SshMode"                 "SSH_MODE"                  "Auto"
 # 宿主机 npm/go 编译检查默认跳过（Docker 构建会做同样编译）；
 # SKIP_HOST_BUILD=0 或 -HostBuild 可恢复旧行为
-Set-ConfFromEnv "SkipHostBuild"           "SKIP_HOST_BUILD"           "1"
-$script:RunHostBuild = $HostBuild -or ($SkipHostBuild.Trim() -eq "0")
+$envSkipHostBuild = [Environment]::GetEnvironmentVariable("SKIP_HOST_BUILD")
+$script:RunHostBuild = $HostBuild -or ($envSkipHostBuild -and $envSkipHostBuild.Trim() -eq "0")
 
 # 更新日志条目分类
 $ValidLogCats = @('feature', 'ui', 'fix', 'data', 'deploy', 'infra')
@@ -342,7 +342,10 @@ function Initialize-SshTransport {
   if (-not $script:SshExe -or -not $script:ScpExe) {
     Write-Fail "未找到 plink/pscp，也未找到 ssh/scp。请安装 PuTTY，或启用 Windows 可选功能“OpenSSH 客户端”。"
   }
-  Write-WarnMsg "未找到 PuTTY，改用 OpenSSH ssh / scp：密码需要在终端手动输入（备份、上传、部署可能各提示一次）。"
+  # 显式指定 -SshMode OpenSsh 时不告警（用户本来就要走 OpenSSH）
+  if ($mode -eq "auto") {
+    Write-WarnMsg "未找到 PuTTY，改用 OpenSSH ssh / scp：密码需要在终端手动输入（备份、上传、部署可能各提示一次）。"
+  }
 }
 
 # PuTTY 是否支持 -pwfile（比 -pw 安全，密码不出现在命令行里）
@@ -501,10 +504,25 @@ function Invoke-DockerCacheCleanup {
 }
 
 # ---------- 版本戳与桌面更新日志 ----------
+function Get-GitExe {
+  # PS 会话的 PATH 里不一定有 git（nvm/PortableGit 常见），按已知安装位置兜底
+  $exe = Resolve-Tool @("git", "git.exe") @(
+    "$env:ProgramFiles\Git\cmd\git.exe",
+    "$env:ProgramFiles\Git\bin\git.exe",
+    "${env:ProgramFiles(x86)}\Git\cmd\git.exe"
+  )
+  return $exe
+}
+
 function Get-GitCommit {
-  $short = (& git rev-parse --short HEAD 2>$null)
+  $gitExe = Get-GitExe
+  if (-not $gitExe) {
+    Write-WarnMsg "未找到 git，版本戳将标记为 unknown（不影响部署，但生产版本记录会缺失）。"
+    return "unknown"
+  }
+  $short = (& $gitExe rev-parse --short HEAD 2>$null)
   if ($LASTEXITCODE -ne 0 -or -not $short) { return "unknown" }
-  $dirty = (& git status --porcelain 2>$null)
+  $dirty = (& $gitExe status --porcelain 2>$null)
   if ($LASTEXITCODE -eq 0 -and "$dirty".Trim() -ne "") { return "$($short.Trim())-dirty" }
   return $short.Trim()
 }
@@ -531,7 +549,8 @@ function Show-PendingCommits {
     return
   }
   Write-Info "本次将发布的提交："
-  & git log --oneline "$LastCommit..$($CurrentCommit -replace '-dirty$','')" 2>$null | Out-Host
+  $gitExe = Get-GitExe
+  & $gitExe log --oneline "$LastCommit..$($CurrentCommit -replace '-dirty$','')" 2>$null | Out-Host
   if ($LASTEXITCODE -ne 0) {
     Write-WarnMsg "无法列出 $LastCommit..HEAD 的提交（可能远端 commit 不在本地历史），请人工核对。"
   }
