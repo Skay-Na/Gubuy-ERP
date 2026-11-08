@@ -526,8 +526,9 @@ function Get-GitCommit {
   }
   $short = (& $gitExe rev-parse --short HEAD 2>$null)
   if ($LASTEXITCODE -ne 0 -or -not $short) { return "unknown" }
-  $dirty = (& $gitExe status --porcelain 2>$null)
-  if ($LASTEXITCODE -eq 0 -and "$dirty".Trim() -ne "") { return "$($short.Trim())-dirty" }
+  # 脏检查只看已跟踪文件的改动：output/ 截图等未跟踪杂物不应让版本戳带 -dirty
+  & $gitExe diff --quiet HEAD 2>$null
+  if ($LASTEXITCODE -ne 0) { return "$($short.Trim())-dirty" }
   return $short.Trim()
 }
 
@@ -548,15 +549,17 @@ function Show-PendingCommits {
     return
   }
   Write-Info "生产当前版本：$LastCommit；本次构建版本：$CurrentCommit"
-  if ($LastCommit -eq $CurrentCommit) {
+  $bareLast = $LastCommit -replace '-dirty$', ''
+  $bareCur  = $CurrentCommit -replace '-dirty$', ''
+  if ($bareLast -eq $bareCur) {
     Write-WarnMsg "待部署版本与生产记录一致（工作区若有未提交改动会带 -dirty 后缀）。"
     return
   }
   Write-Info "本次将发布的提交："
   $gitExe = Get-GitExe
-  & $gitExe log --oneline "$LastCommit..$($CurrentCommit -replace '-dirty$','')" 2>$null | Out-Host
+  & $gitExe log --oneline "$bareLast..$bareCur" 2>$null | Out-Host
   if ($LASTEXITCODE -ne 0) {
-    Write-WarnMsg "无法列出 $LastCommit..HEAD 的提交（可能远端 commit 不在本地历史），请人工核对。"
+    Write-WarnMsg "无法列出 $bareLast..$bareCur 的提交（可能远端 commit 不在本地历史），请人工核对。"
   }
 }
 
@@ -620,7 +623,7 @@ function Confirm-RemoteVersion {
       $resp = Invoke-WebRequest -Uri "http://$($script:RouterIp):8080/api/version" -UseBasicParsing -TimeoutSec 15
       $json = $resp.Content | ConvertFrom-Json
       $got = "$($json.data.commit)"
-      if ($got -eq $bare) {
+      if (($got -replace '-dirty$', '') -eq $bare) {
         Write-Info "版本接口校验通过：生产 /api/version = $got"
         return
       }
