@@ -7,7 +7,11 @@ COPY package*.json ./
 # 使用 cache mount 缓存 npm 依赖
 RUN --mount=type=cache,target=/root/.npm \
     npm install
-COPY . .
+# 只复制前端构建所需文件（不再 COPY 整个仓库）：
+# 只改后端/agent-service 时前端 npm install+build 层缓存可完整复用，镜像构建显著提速
+COPY index.html vite.config.js postcss.config.js tailwind.config.js ./
+COPY src ./src
+COPY public ./public
 RUN npm run build
 
 # --- Stage 2: Build Backend ---
@@ -54,6 +58,11 @@ RUN --mount=type=cache,target=/root/.npm \
 # --- Stage 5: Final Runtime ---
 # 运行镜像需要 node 运行时承载 agent-service，因此基镜像从 alpine 换为 node:20-alpine
 FROM node:20-alpine
+
+# 构建时由部署脚本注入 git 短哈希（+ -dirty 后缀），/api/version 返回该值，
+# 用于核对「生产到底跑的是哪个提交」
+ARG GIT_COMMIT=unknown
+ENV APP_GIT_COMMIT=${GIT_COMMIT}
 
 # 安装必要库、mysql 客户端及时间数据，并创建非特权用户
 # apk 源换国内镜像（dl-cdn.alpinelinux.org 直连偶发 I/O 错误）

@@ -51,6 +51,7 @@ func SetupRouter() *gin.Engine {
 		api.POST("/admin/verify", controllers.VerifyAdminPassword)
 		api.GET("/admin/status", controllers.CheckAdminStatus)
 		api.POST("/admin/init", controllers.InitAdmin)
+		api.GET("/version", controllers.GetVersion)
 		api.GET("/employees/simple", controllers.GetEmployeesSimple)
 		api.POST("/employees/verify-pin", controllers.VerifyPin)
 

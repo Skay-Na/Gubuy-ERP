@@ -5,8 +5,10 @@
 
 .DESCRIPTION
   构建前端/后端 -> docker compose build app -> docker save 导出镜像包 ->
-  备份软路由旧镜像包 -> 上传新镜像包 -> 远程 load/重启容器并校验。
+  备份软路由旧镜像包（远端改名，零传输）-> 上传新镜像包 -> 远程 load/重启容器并校验。
   整个流程不会启动 Windows 本机的 app 容器。
+  注：Docker 29+（containerd 存储）导出的 OCI 布局中层文件已是 gzip 压缩，
+  实测再压仅省 1%，因此不再做二次压缩。
 
   用法（任选其一，在仓库任意位置执行）：
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-deploy-router.ps1
@@ -19,6 +21,23 @@
     - 端口探测改用 .NET TcpClient，不再依赖 nc。
     - macOS 版的 EXPECT_TIMEOUT 无对应项（plink / ssh 都没有交互超时参数），
       连接挂起由 SSH_CONNECT_TIMEOUT 的前置端口探测兜底。
+
+.PARAMETER HostBuild
+  部署前额外执行宿主机 npm run build / go build 编译检查。
+  默认跳过（SKIP_HOST_BUILD=1）：Docker 构建阶段会做同样的编译，宿主机检查属于重复劳动。
+  如需恢复旧行为：-HostBuild 或设环境变量 SKIP_HOST_BUILD=0。
+
+.PARAMETER LogTitle
+  部署成功后写入桌面更新日志的条目标题（必填才会插入自定义条目）。
+
+.PARAMETER LogDesc
+  条目描述，支持 <b>加粗</b> 等 HTML 片段；双引号与反斜杠自动转义。
+
+.PARAMETER LogCat
+  条目分类，可选 feature/ui/fix/data/deploy/infra，默认 deploy。
+
+.PARAMETER NoLog
+  部署成功后不更新桌面更新日志（不推荐，仅调试用）。
 
 .PARAMETER RouterPass
   直接提供软路由 SSH 密码（优先级最高，不落盘）。也可用环境变量 ROUTER_PASS。
@@ -47,6 +66,11 @@ param(
   [string]$BuildCacheMaxAge,
   [string]$SshConnectTimeout,
   [string]$SshMode,
+  [string]$LogTitle,
+  [string]$LogDesc,
+  [string]$LogCat,
+  [switch]$HostBuild,
+  [switch]$NoLog,
   [switch]$ResetPassword,
   [switch]$SavePassword
 )
@@ -105,6 +129,18 @@ Set-ConfFromEnv "RemotePruneDockerImages" "REMOTE_PRUNE_DOCKER_IMAGES" "0"
 Set-ConfFromEnv "BuildCacheMaxAge"        "BUILD_CACHE_MAX_AGE"       "168h"
 Set-ConfFromEnv "SshConnectTimeout"       "SSH_CONNECT_TIMEOUT"       "3"
 Set-ConfFromEnv "SshMode"                 "SSH_MODE"                  "Auto"
+# 宿主机 npm/go 编译检查默认跳过（Docker 构建会做同样编译）；
+# SKIP_HOST_BUILD=0 或 -HostBuild 可恢复旧行为
+Set-ConfFromEnv "SkipHostBuild"           "SKIP_HOST_BUILD"           "1"
+$script:RunHostBuild = $HostBuild -or ($SkipHostBuild.Trim() -eq "0")
+
+# 更新日志条目分类
+$ValidLogCats = @('feature', 'ui', 'fix', 'data', 'deploy', 'infra')
+if (-not $LogCat -or $LogCat.Trim() -eq "") { $LogCat = "deploy" }
+if ($ValidLogCats -notcontains $LogCat.Trim().ToLowerInvariant()) {
+  Write-Fail "LogCat 仅支持 $($ValidLogCats -join '/')（当前：$LogCat）"
+}
+$LogCat = $LogCat.Trim().ToLowerInvariant()
 # 密码不参与 Trim：首尾空格可能是密码的一部分
 if (-not $RouterPass) {
   $envPass = [Environment]::GetEnvironmentVariable("ROUTER_PASS")
@@ -114,7 +150,7 @@ if (-not $RouterPass) {
 $AppImage    = "erpwonchon-app:latest"
 $AppPlatform = "linux/arm64"   # 软路由是 ARM64；推错架构会导致容器 exec format error 崩溃循环
 $RemoteDir   = "/mnt/opt/docker/install"
-$RemoteTar   = "erpwonchon-app.tar"
+$RemoteTar    = "erpwonchon-app.tar"
 $script:PlinkExe   = $null
 $script:PscpExe    = $null
 $script:SshExe     = $null
@@ -464,35 +500,129 @@ function Invoke-DockerCacheCleanup {
   }
 }
 
+# ---------- 版本戳与桌面更新日志 ----------
+function Get-GitCommit {
+  $short = (& git rev-parse --short HEAD 2>$null)
+  if ($LASTEXITCODE -ne 0 -or -not $short) { return "unknown" }
+  $dirty = (& git status --porcelain 2>$null)
+  if ($LASTEXITCODE -eq 0 -and "$dirty".Trim() -ne "") { return "$($short.Trim())-dirty" }
+  return $short.Trim()
+}
+
+function Read-RemoteDeployedCommit {
+  # 读取软路由上记录的已部署 commit（.erp-deployed-commit，首次运行版本戳时可能不存在）
+  $out = Invoke-RemoteScript -Capture "cat $RemoteDir/.erp-deployed-commit 2>/dev/null || true"
+  foreach ($line in @($out)) {
+    $v = "$line".Trim()
+    if ($v -match '^[0-9a-f]{7,40}(-dirty)?$') { return $v }
+  }
+  return $null
+}
+
+function Show-PendingCommits {
+  param([string]$LastCommit, [string]$CurrentCommit)
+  if (-not $LastCommit) {
+    Write-Info "软路由未记录已部署版本（版本戳首次生效），跳过提交 diff。本次构建版本：$CurrentCommit"
+    return
+  }
+  Write-Info "生产当前版本：$LastCommit；本次构建版本：$CurrentCommit"
+  if ($LastCommit -eq $CurrentCommit) {
+    Write-WarnMsg "待部署版本与生产记录一致（工作区若有未提交改动会带 -dirty 后缀）。"
+    return
+  }
+  Write-Info "本次将发布的提交："
+  & git log --oneline "$LastCommit..$($CurrentCommit -replace '-dirty$','')" 2>$null | Out-Host
+  if ($LASTEXITCODE -ne 0) {
+    Write-WarnMsg "无法列出 $LastCommit..HEAD 的提交（可能远端 commit 不在本地历史），请人工核对。"
+  }
+}
+
+function ConvertTo-JsString {
+  # 转义为可安全放入 JS 双引号字符串的文本
+  param([string]$Text)
+  return ($Text -replace '\\', '\\\\' -replace '"', '\"')
+}
+
+function Update-DeployLogHtml {
+  param([string]$Commit, [string]$Cat, [string]$Title, [string]$Desc)
+  $logPath = "C:\Users\Administrator\Desktop\美的ERP-更新日志.html"
+  if (-not (Test-Path $logPath)) {
+    Write-WarnMsg "未找到桌面更新日志（$logPath），跳过自动更新，请手工补记。"
+    return
+  }
+  # 编码探测：保留原文件 BOM 状态，PS 5.1 默认 Set-Content 会强加 BOM，故用 WriteAllText
+  $bytes = [System.IO.File]::ReadAllBytes($logPath)
+  $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
+  $enc = New-Object System.Text.UTF8Encoding($hasBom)
+  $text = [System.IO.File]::ReadAllText($logPath, $enc)
+
+  $now = Get-Date
+  $dateStr = $now.ToString("yyyy-MM-dd")
+  $timeStr = $now.ToString("yyyy-MM-dd HH:mm")
+
+  # 1) 有标题时才插入条目（UPDATES 数组最前，带与现有风格一致的注释行）
+  if ($Title) {
+    $jsTitle = ConvertTo-JsString $Title
+    $jsDesc  = ConvertTo-JsString $Desc
+    $entry = "  /* ---------- $timeStr（$Title） ---------- */`r`n" +
+             "  { date:""$dateStr"", cat:""$Cat"", title:""$jsTitle"", desc:""$jsDesc"" },"
+    $marker = 'const UPDATES = ['
+    $idx = $text.IndexOf($marker)
+    if ($idx -ge 0) {
+      $insertAt = $idx + $marker.Length
+      $text = $text.Insert($insertAt, "`r`n" + $entry)
+    } else {
+      Write-WarnMsg "更新日志中未找到 UPDATES 数组标记，跳过条目插入，请手工补记。"
+    }
+  }
+
+  # 2) PROD_VERSION 更新为本次部署的 commit 短哈希
+  $text = [regex]::Replace($text, 'const PROD_VERSION = "[^"]*"', "const PROD_VERSION = `"$Commit`"", 1)
+
+  # 3) footer「最后整理」行更新
+  $footerTail = if ($Title) { "，$Title" } else { "" }
+  $footerText = "最后整理：$timeStr（生产已上线 $Commit$footerTail）"
+  $text = [regex]::Replace($text, '最后整理：.*', $footerText, 1)
+
+  [System.IO.File]::WriteAllText($logPath, $text, $enc)
+  Write-Info "桌面更新日志已自动更新：PROD_VERSION=$Commit + 最后整理时间$(if ($Title) { " + 新条目(cat=$Cat)" })。"
+}
+
+function Confirm-RemoteVersion {
+  # 部署后校验生产 /api/version 返回的 commit 与本次构建一致
+  param([string]$ExpectedCommit)
+  $bare = $ExpectedCommit -replace '-dirty$', ''
+  try {
+    $resp = Invoke-WebRequest -Uri "http://$($script:RouterIp):8080/api/version" -UseBasicParsing -TimeoutSec 15
+    $json = $resp.Content | ConvertFrom-Json
+    $got = "$($json.data.commit)"
+    if ($got -eq $bare) {
+      Write-Info "版本接口校验通过：生产 /api/version = $got"
+    } else {
+      Write-WarnMsg "版本接口返回 $got，与期望 $bare 不一致（容器可能仍在启动，请稍后人工核对 http://$($script:RouterIp):8080/api/version）。"
+    }
+  } catch {
+    Write-WarnMsg "无法访问生产版本接口（$($_.Exception.Message)），请稍后人工核对 /api/version。"
+  }
+}
+
 # ---------- 部署到软路由 ----------
 function Deploy-ToRouter {
-  if (-not (Test-Path $LocalBackupDir)) {
-    New-Item -ItemType Directory -Force -Path $LocalBackupDir | Out-Null
-  }
-
-  Write-Step "5/6 备份旧镜像并上传新镜像包"
-  Write-Info "备份目录：$LocalBackupDir"
-
-  # pscp 对远端通配符支持有限，这里先列出再逐个下载（等价于 scp 'dir/*.tar'）
-  $remoteNames = @()
-  $listing = Invoke-RemoteScript -Capture "cd $RemoteDir && ls -1 *.tar 2>/dev/null || true"
-  foreach ($line in $listing) {
-    $n = "$line".Trim()
-    if ($n -and $n -notmatch '^\s*#') { $remoteNames += $n }
-  }
-  if ($remoteNames.Count -eq 0) {
-    Write-Info "软路由上未发现旧镜像包（$RemoteDir/*.tar），跳过备份。"
-  }
-  foreach ($n in $remoteNames) {
-    $src = "$RouterUser@$($script:RouterIp):$RemoteDir/$n"
-    Write-Info "备份：$src"
-    if ($script:PscpExe) {
-      $code = Invoke-Putty -Exe $script:PscpExe -NoSshFlag -Tail @($src, "$LocalBackupDir\")
-    } else {
-      $code = Invoke-OpenSshCopy -Source $src -Destination "$LocalBackupDir\"
-    }
-    if ($code -ne 0) { Write-Fail "软路由旧镜像备份失败（$n），更新已停止。" }
-  }
+  Write-Step "5/6 备份远端旧镜像包并上传新镜像包"
+  # 备份改为远端 mv 改名（保留一代 .bak）：不再整包 scp 回本机，
+  # 省一次 ~98MB 下载，也规避 pscp/长传输截断风险。
+  $backupScript = @'
+cd __REMOTE_DIR__
+for f in erpwonchon-app.tar erpwonchon-app.tar.gz; do
+  if [ -f "$f" ]; then
+    mv -f "$f" "$f.bak"
+    echo "已远端备份: $f -> $f.bak"
+  fi
+done
+'@
+  $backupScript = $backupScript -replace '__REMOTE_DIR__', $RemoteDir
+  $code = Invoke-RemoteScript -Script $backupScript
+  if ($code -ne 0) { Write-Fail "软路由旧镜像包备份（远端改名）失败，更新已停止。" }
 
   Write-Info "上传位置：$RemoteDir/$RemoteTar"
   if ($script:PscpExe) {
@@ -608,8 +738,11 @@ if ! printf "%s\n" "$container_env" | grep -Fqx "JWT_SECRET=$jwt_secret"; then
 fi
 echo "镜像校验通过：$new_image_id"
 echo "AI_CONFIG_SECRET 与 JWT_SECRET 已持久保存并注入容器"
+echo "__GIT_COMMIT__" > .erp-deployed-commit
+echo "已记录部署版本：__GIT_COMMIT__ (.erp-deployed-commit)"
 if [ "__REMOTE_PRUNE__" = 1 ]; then docker image prune --force --filter dangling=true; fi
 '@
+  $remoteUpdate = $remoteUpdate -replace '__GIT_COMMIT__', $script:GitCommit
   $remoteUpdate = $remoteUpdate -replace '__REMOTE_PRUNE__', $RemotePruneDockerImages
 
   Write-Step "6/6 更新软路由 app 并校验运行状态"
@@ -672,6 +805,11 @@ try {
     }
   }
 
+  Write-Step "1.5 版本核对：本次将发布的提交"
+  $script:GitCommit = Get-GitCommit
+  $lastDeployed = Read-RemoteDeployedCommit
+  Show-PendingCommits -LastCommit $lastDeployed -CurrentCommit $script:GitCommit
+
   Write-Info "校验 Docker Compose 配置"
   # compose 入口随环境而变：部分 Docker Desktop 版本把 compose 放在 resources\cli-plugins，
   # 且该目录不进 docker CLI 的插件搜索路径，此时 `docker compose` 会报 unknown command。
@@ -687,19 +825,23 @@ try {
     Write-Fail "Docker Compose 配置校验失败。请先修复上方错误；首次部署需在项目根目录 .env 中设置 JWT_SECRET（私有随机值，至少 32 字节）。更换密钥会使现有登录会话失效。"
   }
 
-  Write-Step "2/6 构建校验：前端与后端"
-  Write-Info "前端：npm run build"
-  & $npmInvoke.Exe ($npmInvoke.Prefix + @('run', 'build'))
-  if ($LASTEXITCODE -ne 0) { Write-Fail "前端构建失败。" }
+  if ($script:RunHostBuild) {
+    Write-Step "2/6 构建校验：前端与后端（宿主机编译检查）"
+    Write-Info "前端：npm run build"
+    & $npmInvoke.Exe ($npmInvoke.Prefix + @('run', 'build'))
+    if ($LASTEXITCODE -ne 0) { Write-Fail "前端构建失败。" }
 
-  Write-Info "后端：go build ."
-  Push-Location $BackendDir
-  try {
-    # 不使用 ./...：erp-backend/scripts 下是多个独立维护工具，不能作为一个 Go package 一起构建。
-    & $goExe build .
-    if ($LASTEXITCODE -ne 0) { Write-Fail "后端构建失败。" }
-  } finally {
-    Pop-Location
+    Write-Info "后端：go build ."
+    Push-Location $BackendDir
+    try {
+      # 不使用 ./...：erp-backend/scripts 下是多个独立维护工具，不能作为一个 Go package 一起构建。
+      & $goExe build .
+      if ($LASTEXITCODE -ne 0) { Write-Fail "后端构建失败。" }
+    } finally {
+      Pop-Location
+    }
+  } else {
+    Write-Step "2/6 跳过宿主机编译检查（SKIP_HOST_BUILD=1，Docker 构建阶段会做同样编译；如需执行：-HostBuild 或 SKIP_HOST_BUILD=0）"
   }
 
   if ($RunTests -eq "1") {
@@ -722,10 +864,11 @@ try {
   Write-Step "3/6 构建 Docker 镜像：app（目标架构 $AppPlatform）"
   # 注：本机 docker compose build 不支持 --platform，改用 buildx；
   # --load 把构建结果载入本地镜像存储（默认 buildx 结果只存构建缓存）。
-  & docker buildx build --platform $AppPlatform --load -t $AppImage .
+  Write-Info "注入版本戳：GIT_COMMIT=$($script:GitCommit)"
+  & docker buildx build --platform $AppPlatform --build-arg "GIT_COMMIT=$($script:GitCommit)" --load -t $AppImage .
   if ($LASTEXITCODE -ne 0) {
     Write-WarnMsg "常规构建失败，尝试 --pull=false（适合网络较差但本地已有基础镜像的情况）..."
-    & docker buildx build --platform $AppPlatform --pull=false --load -t $AppImage .
+    & docker buildx build --platform $AppPlatform --build-arg "GIT_COMMIT=$($script:GitCommit)" --pull=false --load -t $AppImage .
     if ($LASTEXITCODE -ne 0) { Write-Fail "Docker 镜像构建失败。" }
   }
   # 构建后立刻校验镜像架构，防止把 amd64 镜像推上 arm64 软路由
@@ -758,6 +901,16 @@ try {
   if (-not (Test-Path $TarPath)) { Write-Fail "未生成镜像包：$TarPath" }
 
   Deploy-ToRouter
+
+  # 版本接口校验（尽力而为，失败仅告警）
+  Confirm-RemoteVersion -ExpectedCommit $script:GitCommit
+
+  # 桌面更新日志自动化（铁律：每次部署后必须更新）
+  if ($NoLog) {
+    Write-WarnMsg "已按 -NoLog 跳过桌面更新日志，请手工补记！"
+  } else {
+    Update-DeployLogHtml -Commit ($script:GitCommit -replace '-dirty$', '') -Cat $LogCat -Title $LogTitle -Desc $LogDesc
+  }
 
   Write-Host ""
   Write-Host "=================================================="
