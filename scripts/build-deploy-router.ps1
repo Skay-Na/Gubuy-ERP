@@ -39,6 +39,11 @@
 .PARAMETER NoLog
   部署成功后不更新桌面更新日志（不推荐，仅调试用）。
 
+.PARAMETER Force
+  跳过「无改动」快速退出检查，强制重新部署。
+  默认：当生产已部署 commit 与本地 HEAD 一致且工作区干净时，直接跳过部署
+  （无改动的重新部署只会产出完全相同的镜像，纯属浪费 ~2 分钟）。
+
 .PARAMETER RouterPass
   直接提供软路由 SSH 密码（优先级最高，不落盘）。也可用环境变量 ROUTER_PASS。
 
@@ -71,6 +76,7 @@ param(
   [string]$LogCat,
   [switch]$HostBuild,
   [switch]$NoLog,
+  [switch]$Force,
   [switch]$ResetPassword,
   [switch]$SavePassword
 )
@@ -620,7 +626,7 @@ function Confirm-RemoteVersion {
   $bare = $ExpectedCommit -replace '-dirty$', ''
   for ($attempt = 1; $attempt -le 3; $attempt++) {
     try {
-      $resp = Invoke-WebRequest -Uri "http://$($script:RouterIp):8080/api/version" -UseBasicParsing -TimeoutSec 15
+      $resp = Invoke-WebRequest -Uri "http://$($script:RouterIp):8080/api/version" -UseBasicParsing -TimeoutSec 8
       $json = $resp.Content | ConvertFrom-Json
       $got = "$($json.data.commit)"
       if (($got -replace '-dirty$', '') -eq $bare) {
@@ -631,8 +637,8 @@ function Confirm-RemoteVersion {
       return
     } catch {
       if ($attempt -lt 3) {
-        Write-Info "版本接口未就绪（第 $attempt 次尝试失败），5 秒后重试…"
-        Start-Sleep -Seconds 5
+        Write-Info "版本接口未就绪（第 $attempt 次尝试失败），2 秒后重试…"
+        Start-Sleep -Seconds 2
       } else {
         Write-WarnMsg "无法访问生产版本接口（$($_.Exception.Message)），请稍后人工核对 http://$($script:RouterIp):8080/api/version。"
       }
@@ -676,6 +682,14 @@ fi
 case "${target_image:-}" in
   ""|sha256:*|*@sha256:*) echo "无法识别现有 app 镜像名：${target_image:-<空值>}" >&2; exit 1 ;;
 esac
+# 上传完整性校验：软路由历史上出现过长传输截断（pscp 95MB 两次被截），
+# 先对 sha256（本地构建产物与上传文件一致才 load），避免坏包白烧一次 40s+ 的 load。
+actual_sha=$(sha256sum erpwonchon-app.tar | cut -d" " -f1)
+if [ "$actual_sha" != "__TAR_SHA256__" ]; then
+  echo "镜像包 sha256 校验失败：远端=$actual_sha 期望=__TAR_SHA256__（上传可能不完整）" >&2
+  exit 1
+fi
+echo "镜像包 sha256 校验通过：$actual_sha"
 docker load -i erpwonchon-app.tar
 new_image_id=$(docker image inspect --format "{{.Id}}" erpwonchon-app:latest)
 # 架构兜底校验：镜像架构必须与主机一致，否则容器会 exec format error 崩溃循环
@@ -774,17 +788,18 @@ echo "镜像校验通过：$new_image_id"
 echo "AI_CONFIG_SECRET 与 JWT_SECRET 已持久保存并注入容器"
 echo "__GIT_COMMIT__" > .erp-deployed-commit
 echo "已记录部署版本：__GIT_COMMIT__ (.erp-deployed-commit)"
+docker ps --filter name=gubuy-erp-app --format "{{.Names}} {{.Image}} {{.Status}}"
 if [ "__REMOTE_PRUNE__" = 1 ]; then docker image prune --force --filter dangling=true; fi
 '@
+  $tarSha = (Get-FileHash -Path $TarPath -Algorithm SHA256).Hash.ToLowerInvariant()
   $remoteUpdate = $remoteUpdate -replace '__GIT_COMMIT__', $script:GitCommit
+  $remoteUpdate = $remoteUpdate -replace '__TAR_SHA256__', $tarSha
   $remoteUpdate = $remoteUpdate -replace '__REMOTE_PRUNE__', $RemotePruneDockerImages
 
   Write-Step "6/6 更新软路由 app 并校验运行状态"
   $code = Invoke-RemoteScript -Script $remoteUpdate
   if ($code -ne 0) { Write-Fail "软路由容器更新失败，请查看上方 SSH/Docker 错误。" }
-
-  $code = Invoke-RemoteScript -Script "docker ps --filter name=gubuy-erp-app --format '{{.Names}} {{.Image}} {{.Status}}'"
-  if ($code -ne 0) { Write-Fail "容器更新完成，但无法读取软路由容器状态。" }
+  # 容器最终状态已由上方远端脚本统一打印（校验、注入、状态一并完成），不再单独查一次
 }
 
 # ================= 主流程 =================
@@ -843,6 +858,17 @@ try {
   $script:GitCommit = Get-GitCommit
   $lastDeployed = Read-RemoteDeployedCommit
   Show-PendingCommits -LastCommit $lastDeployed -CurrentCommit $script:GitCommit
+  # 无改动快速跳过：生产已部署同一 commit 且上次、本次均为干净构建时，重新部署只会
+  # 产出完全相同的镜像（实测：构建+传输+load ≈ 2 分钟），直接退出省掉整次无效部署。
+  # 任一侧带 -dirty 都不拦（dirty 镜像内容与干净 HEAD 不同），-Force 可强制重新部署。
+  if (-not $Force -and $lastDeployed -and
+      $lastDeployed -notmatch '-dirty$' -and $script:GitCommit -notmatch '-dirty$' -and
+      $lastDeployed -eq $script:GitCommit) {
+    Write-Host ""
+    Write-Host "生产已部署完全相同的版本（commit $script:GitCommit，工作区无改动），无需重新部署。" -ForegroundColor Green
+    Write-Host "如确需强制重新部署：scripts\build-deploy-router.cmd -Force"
+    return
+  }
 
   Write-Info "校验 Docker Compose 配置"
   # compose 入口随环境而变：部分 Docker Desktop 版本把 compose 放在 resources\cli-plugins，
