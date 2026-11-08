@@ -505,13 +505,17 @@ function Invoke-DockerCacheCleanup {
 
 # ---------- 版本戳与桌面更新日志 ----------
 function Get-GitExe {
-  # PS 会话的 PATH 里不一定有 git（nvm/PortableGit 常见），按已知安装位置兜底
-  $exe = Resolve-Tool @("git", "git.exe") @(
+  # PS 会话的 PATH 里不一定有 git（PortableGit / 绿色版常见），按已知安装位置兜底
+  $candidates = @()
+  if ($env:DEV_GIT_EXE) { $candidates += $env:DEV_GIT_EXE }
+  $candidates += @(
     "$env:ProgramFiles\Git\cmd\git.exe",
     "$env:ProgramFiles\Git\bin\git.exe",
-    "${env:ProgramFiles(x86)}\Git\cmd\git.exe"
+    "${env:ProgramFiles(x86)}\Git\cmd\git.exe",
+    "D:\workbuddy\resources\vendor\PortableGit\mingw64\bin\git.exe",
+    "$env:LOCALAPPDATA\Programs\PortableGit\mingw64\bin\git.exe"
   )
-  return $exe
+  return (Resolve-Tool @("git", "git.exe") $candidates)
 }
 
 function Get-GitCommit {
@@ -608,20 +612,28 @@ function Update-DeployLogHtml {
 }
 
 function Confirm-RemoteVersion {
-  # 部署后校验生产 /api/version 返回的 commit 与本次构建一致
+  # 部署后校验生产 /api/version 返回的 commit 与本次构建一致（容器刚启动可能未就绪，重试 3 次）
   param([string]$ExpectedCommit)
   $bare = $ExpectedCommit -replace '-dirty$', ''
-  try {
-    $resp = Invoke-WebRequest -Uri "http://$($script:RouterIp):8080/api/version" -UseBasicParsing -TimeoutSec 15
-    $json = $resp.Content | ConvertFrom-Json
-    $got = "$($json.data.commit)"
-    if ($got -eq $bare) {
-      Write-Info "版本接口校验通过：生产 /api/version = $got"
-    } else {
-      Write-WarnMsg "版本接口返回 $got，与期望 $bare 不一致（容器可能仍在启动，请稍后人工核对 http://$($script:RouterIp):8080/api/version）。"
+  for ($attempt = 1; $attempt -le 3; $attempt++) {
+    try {
+      $resp = Invoke-WebRequest -Uri "http://$($script:RouterIp):8080/api/version" -UseBasicParsing -TimeoutSec 15
+      $json = $resp.Content | ConvertFrom-Json
+      $got = "$($json.data.commit)"
+      if ($got -eq $bare) {
+        Write-Info "版本接口校验通过：生产 /api/version = $got"
+        return
+      }
+      Write-WarnMsg "版本接口返回 $got，与期望 $bare 不一致。"
+      return
+    } catch {
+      if ($attempt -lt 3) {
+        Write-Info "版本接口未就绪（第 $attempt 次尝试失败），5 秒后重试…"
+        Start-Sleep -Seconds 5
+      } else {
+        Write-WarnMsg "无法访问生产版本接口（$($_.Exception.Message)），请稍后人工核对 http://$($script:RouterIp):8080/api/version。"
+      }
     }
-  } catch {
-    Write-WarnMsg "无法访问生产版本接口（$($_.Exception.Message)），请稍后人工核对 /api/version。"
   }
 }
 
