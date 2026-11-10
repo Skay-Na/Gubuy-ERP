@@ -368,7 +368,7 @@
                     <el-tag v-if="row.referral_fee > 0" size="small" :type="row.is_referral_fee_paid ? 'success' : 'info'" class="ml-2">
                       {{ row.is_referral_fee_paid ? '已支出' : '待支出' }}
                     </el-tag>
-                    <el-button v-if="row.order_status === 1 && !row.is_referral_fee_paid" text type="primary" size="small" class="ml-2" @click="$router.push('/admin/bookkeeping')">去记账</el-button>
+                    <el-button v-if="row.order_status === 1 && !row.is_referral_fee_paid" text type="primary" size="small" class="ml-2" @click="openReferralDialog(row)">登记奖励</el-button>
                   </el-descriptions-item>
                 </el-descriptions>
               </div>
@@ -669,7 +669,7 @@
     <el-dialog v-if="!isMobileView" v-model="referrerDialogVisible" title="编辑推荐人/渠道" width="440px" destroy-on-close class="!rounded-2xl">
       <div v-if="referrerTargetOrder" class="space-y-4">
         <el-alert
-          :title="referrerTargetOrder.is_referral_fee_paid ? '渠道奖励已通过记账支出，推荐人/渠道不可修改' : '请由管理员到专业记账选择“渠道奖励”支出并关联本订单'"
+          :title="referrerTargetOrder.is_referral_fee_paid ? '渠道奖励已通过记账支出，推荐人/渠道不可修改' : '实际给介绍人发钱后，可直接登记奖励支出'"
           :type="referrerTargetOrder.is_referral_fee_paid ? 'warning' : 'info'"
           :closable="false"
           show-icon
@@ -680,7 +680,10 @@
           <label class="block text-sm font-bold text-slate-700 mb-2">推荐人/渠道</label>
           <el-input v-model="newReferrerName" maxlength="100" show-word-limit :disabled="referrerTargetOrder.is_referral_fee_paid" placeholder="请输入推荐人或推荐渠道" />
           <div class="text-xs text-slate-500 mt-3">名称包含“老板”时会影响员工绩效分类，请核对。</div>
-          <div class="text-sm font-bold text-slate-700 mt-4">渠道奖励支出：¥{{ formatMoney(referrerTargetOrder.referral_fee || 0) }}</div>
+          <div class="text-sm font-bold text-slate-700 mt-4">
+            渠道奖励支出：¥{{ formatMoney(referrerTargetOrder.referral_fee || 0) }}
+            <el-button v-if="referrerTargetOrder.order_status === 1 && !referrerTargetOrder.is_referral_fee_paid" text type="primary" size="small" class="ml-2" @click="openReferralDialog(referrerTargetOrder)">登记奖励</el-button>
+          </div>
         </div>
       </div>
       <template #footer>
@@ -693,7 +696,7 @@
       <div v-if="referrerTargetOrder" class="h-full flex flex-col">
         <div class="flex-1 space-y-4">
           <el-alert
-            :title="referrerTargetOrder.is_referral_fee_paid ? '渠道奖励已通过记账支出，推荐人/渠道不可修改' : '请由管理员到专业记账选择“渠道奖励”支出并关联本订单'"
+            :title="referrerTargetOrder.is_referral_fee_paid ? '渠道奖励已通过记账支出，推荐人/渠道不可修改' : '实际给介绍人发钱后，可直接登记奖励支出'"
             :type="referrerTargetOrder.is_referral_fee_paid ? 'warning' : 'info'"
             :closable="false"
             show-icon
@@ -705,12 +708,65 @@
             <label class="block text-xs text-slate-400 mb-1 font-bold">推荐人/渠道</label>
             <el-input v-model="newReferrerName" maxlength="100" show-word-limit :disabled="referrerTargetOrder.is_referral_fee_paid" placeholder="请输入推荐人或推荐渠道" class="mb-1" />
             <div class="text-xs text-slate-500 mt-3">名称包含“老板”时会影响员工绩效分类，请核对。</div>
-            <div class="text-sm font-bold text-slate-700 mt-4">渠道奖励支出：¥{{ formatMoney(referrerTargetOrder.referral_fee || 0) }}</div>
+            <div class="text-sm font-bold text-slate-700 mt-4">
+              渠道奖励支出：¥{{ formatMoney(referrerTargetOrder.referral_fee || 0) }}
+              <el-button v-if="referrerTargetOrder.order_status === 1 && !referrerTargetOrder.is_referral_fee_paid" text type="primary" size="small" class="ml-2" @click="openReferralDialog(referrerTargetOrder)">登记奖励</el-button>
+            </div>
           </div>
         </div>
         <div class="grid grid-cols-2 gap-2 pt-3 pb-[env(safe-area-inset-bottom)]">
           <el-button @click="referrerDialogVisible = false">取消</el-button>
           <el-button type="primary" :disabled="referrerTargetOrder.is_referral_fee_paid" @click="confirmUpdateReferrer">保存推荐人/渠道</el-button>
+        </div>
+      </div>
+    </el-drawer>
+
+    <!-- 渠道奖励快捷登记：填金额即完成记账支出并回写订单 -->
+    <el-dialog v-if="!isMobileView" v-model="referralDialogVisible" title="登记渠道奖励" width="440px" destroy-on-close class="!rounded-2xl">
+      <div v-if="referralTargetOrder" class="space-y-4">
+        <div class="bg-slate-50 p-4 rounded-xl border border-slate-100">
+          <div class="text-xs text-slate-400 mb-2 uppercase font-bold tracking-wider">订单号: {{ referralTargetOrder.order_no }}</div>
+          <div class="text-sm text-slate-700">客户：{{ referralTargetOrder.customer_name || '散客' }}<span v-if="referralTargetOrder.referrer_name" class="ml-3">推荐人/渠道：{{ referralTargetOrder.referrer_name }}</span></div>
+        </div>
+        <label class="block text-sm font-bold text-slate-700 mb-2">奖励金额(元)</label>
+        <el-input-number v-model="referralAmount" :min="0.01" :precision="2" :controls="false" class="!w-full" placeholder="实际支付给介绍人的金额" />
+        <div class="space-y-1">
+          <span class="text-sm font-bold text-slate-700">支出账户</span>
+          <el-select v-model="referralAccountId" class="w-full">
+            <el-option v-for="acc in referralAccounts" :key="acc.id" :label="acc.name" :value="acc.id" :disabled="acc.id === 3" />
+          </el-select>
+          <div class="text-xs text-slate-500 mt-1">默认「经营开销」：介绍人返利属日常花销，不占资金账户余额，不影响利润统计外的资金账。登记后订单自动标记「已支出」，不可重复登记。</div>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="referralDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="referralSaving" :disabled="!(referralAmount > 0)" @click="confirmReferralExpense">确认登记</el-button>
+      </template>
+    </el-dialog>
+
+    <el-drawer v-if="isMobileView" v-model="referralDialogVisible" title="登记渠道奖励" direction="btt" size="75%" class="md:hidden">
+      <div v-if="referralTargetOrder" class="h-full flex flex-col">
+        <div class="flex-1 space-y-4">
+          <div class="bg-slate-50 p-4 rounded-2xl border border-slate-100">
+            <div class="text-xs text-slate-400 mb-1 font-bold">订单号</div>
+            <div class="font-mono text-xs text-slate-600 break-all mb-3">{{ referralTargetOrder.order_no }}</div>
+            <div class="text-sm text-slate-700">客户：{{ referralTargetOrder.customer_name || '散客' }}<span v-if="referralTargetOrder.referrer_name" class="ml-3">推荐人/渠道：{{ referralTargetOrder.referrer_name }}</span></div>
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1 font-bold">奖励金额(元)</label>
+            <el-input-number v-model="referralAmount" :min="0.01" :precision="2" :controls="false" class="!w-full" placeholder="实际支付给介绍人的金额" />
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1 font-bold">支出账户</label>
+            <el-select v-model="referralAccountId" class="w-full">
+              <el-option v-for="acc in referralAccounts" :key="acc.id" :label="acc.name" :value="acc.id" :disabled="acc.id === 3" />
+            </el-select>
+            <div class="text-xs text-slate-500 mt-2">默认「经营开销」：介绍人返利属日常花销，不占资金账户余额。登记后订单自动标记「已支出」，不可重复登记。</div>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-2 pt-3 pb-[env(safe-area-inset-bottom)]">
+          <el-button @click="referralDialogVisible = false">取消</el-button>
+          <el-button type="primary" :loading="referralSaving" :disabled="!(referralAmount > 0)" @click="confirmReferralExpense">确认登记</el-button>
         </div>
       </div>
     </el-drawer>
@@ -878,6 +934,7 @@ import {
   installOrderItem,
   updateInstallationFee
 } from '../api/orders'
+import { fetchAccounts as fetchAccountsApi, createBookkeepingEntry } from '../api/finance'
 import { fetchCategories as fetchCategoriesApi } from '../api/products'
 import { buildCategoryTree, categoryFullPath } from '../utils/categories'
 import { fetchEmployees as fetchEmployeesApi } from '../api/employees'
@@ -1613,6 +1670,73 @@ const confirmUpdateReferrer = async () => {
     }
   } catch (error) {
     ElMessage.error(error.response?.data?.msg || '调整失败')
+  }
+}
+
+// ===== 渠道奖励快捷登记：就地填金额完成记账支出并回写订单 =====
+const referralDialogVisible = ref(false)
+const referralTargetOrder = ref(null)
+const referralAmount = ref(null)
+const referralAccountId = ref(7) // 默认「经营开销」：介绍人返利属日常花销
+const referralSaving = ref(false)
+const referralAccounts = ref([])
+
+const openReferralDialog = async (row) => {
+  if (!row || row.is_referral_fee_paid) return
+  referralTargetOrder.value = row
+  referralAmount.value = null
+  referralAccountId.value = 7
+  if (referralAccounts.value.length === 0) {
+    try {
+      const res = await fetchAccountsApi()
+      if (res.data.code === 200) {
+        // 排除历史调整台账等已隐藏账户；公户资金冻结不允许支出
+        referralAccounts.value = (res.data.data || []).filter(acc => !acc.deleted_at)
+      }
+    } catch (error) {
+      ElMessage.error('获取资金账户失败')
+    }
+  }
+  referralDialogVisible.value = true
+}
+
+const confirmReferralExpense = async () => {
+  const target = referralTargetOrder.value
+  if (!target || target.is_referral_fee_paid) return
+  if (!(referralAmount.value > 0)) {
+    ElMessage.warning('请填写大于 0 的奖励金额')
+    return
+  }
+  if (!referralAccountId.value) {
+    ElMessage.warning('请选择支出账户')
+    return
+  }
+  referralSaving.value = true
+  try {
+    const res = await createBookkeepingEntry({
+      entry_type: 2, // 支出
+      category: '渠道奖励',
+      amount: referralAmount.value,
+      account_id: referralAccountId.value,
+      order_id: target.id,
+      counterparty: target.referrer_name || target.customer_name || '',
+      remark: `介绍人返利（订单 ${target.order_no}）`
+    })
+    if (res.data.code === 200) {
+      const updatedOrderID = target.id
+      ElMessage.success(`渠道奖励 ¥${formatMoney(referralAmount.value)} 已登记入账`)
+      referralDialogVisible.value = false
+      await fetchOrders()
+      if (detailOrder.value?.id === updatedOrderID) {
+        detailOrder.value = allOrders.value.find(order => order.id === updatedOrderID) || detailOrder.value
+      }
+    } else {
+      ElMessage.error(res.data.msg || '登记失败')
+    }
+  } catch (error) {
+    ElMessage.error(error.response?.data?.msg || '登记失败')
+  } finally {
+    referralSaving.value = false
   }
 }
 
