@@ -1,4 +1,4 @@
-// AI 助手与 AI 导入相关 API（不含 pi-agent 运行时接口，那部分仍由 useAIAgent 直接调用）
+// AI 导入相关 API（AI 店长聊天已于 2026-11-22 移除，其专用接口/pi-agent 运行时不再有前端调用方）
 import request from '../utils/request'
 
 // ---------- AI 记忆 ----------

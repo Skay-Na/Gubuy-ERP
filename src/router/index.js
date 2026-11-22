@@ -8,23 +8,17 @@ const routes = [
     component: () => import('../views/Portal.vue'),
     meta: { title: '系统入口' }
   },
-  {
-    path: '/admin',
-    component: Layout,
-    redirect: '/admin/ai-manager',
-    children: [
-      {
-        path: 'ai-manager',
-        name: 'AIManager',
-        component: () => import('../views/AIManager.vue'),
-        meta: { title: 'AI 店长' }
-      },
-      {
-        path: 'dashboard',
-        name: 'Dashboard',
-        component: () => import('../views/dashboard/Index.vue'),
-        meta: { title: '看板' }
-      },
+{
+  path: '/admin',
+  component: Layout,
+  redirect: '/admin/dashboard',
+  children: [
+    {
+      path: 'dashboard',
+      name: 'Dashboard',
+      component: () => import('../views/dashboard/Index.vue'),
+      meta: { title: '看板' }
+    },
       {
         path: 'pos',
         name: 'POS',

@@ -164,8 +164,7 @@ import {
   EditPen,
   Clock,
   Wallet,
-  Suitcase,
-  MagicStick
+  Suitcase
 } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
 import { updateAdminPassword } from '../api/auth'
@@ -349,7 +348,6 @@ const MENU_GROUPS = [
     key: 'insight',
     title: '经营分析',
     items: [
-      { title: 'AI 店长', path: '/admin/ai-manager', icon: MagicStick },
       { title: '看板', path: '/admin/dashboard', icon: DataLine }
     ]
   },
