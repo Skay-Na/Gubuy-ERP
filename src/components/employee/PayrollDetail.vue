@@ -39,7 +39,7 @@ const handleShare = async () => {
       employee: props.employee,
       month: props.month
     })
-    if (result === 'downloaded') ElMessage.success('当前浏览器不支持分享 PDF，已为你下载文件')
+    if (result === 'downloaded') ElMessage.success('PDF 已下载，可通过微信 / QQ 直接发给员工')
     if (result === 'shared') ElMessage.success('薪资明细已发送到系统分享面板')
   } catch (error) {
     ElMessage.error(error?.message || '生成薪资明细 PDF 失败')

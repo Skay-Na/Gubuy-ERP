@@ -110,7 +110,7 @@ const handleShare = async () => {
     const blob = await createPayrollPdf(pages)
     const filename = payrollPdfFilename(slipEmployee.value, slipMonth.value.month)
     const result = await sharePayrollPdf({ blob, filename, employee: slipEmployee.value, month: slipMonth.value.month })
-    if (result === 'downloaded') ElMessage.success('当前浏览器不支持分享 PDF，已为你下载文件')
+    if (result === 'downloaded') ElMessage.success('PDF 已下载，可通过微信 / QQ 直接发给员工')
     if (result === 'shared') ElMessage.success('工资条 PDF 已发送到系统分享面板')
   } catch (error) {
     ElMessage.error(error?.message || '生成工资条 PDF 失败')
