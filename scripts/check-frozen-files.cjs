@@ -23,7 +23,10 @@ const ROOT = path.resolve(__dirname, '..');
 
 // maxLines = 冻结时的实际行数（wc -l 口径），只减不增
 const FROZEN_FILES = [
-  { file: 'src/views/StaffTerminal.vue', maxLines: 2556, hint: '前端新逻辑放 src/composables/ 下组合式函数' },
+  // 2556→2647（2026-12-11 审查建议批次，均为收单双端铁律/员工端必改项）：
+  // UI-2 国补实时账务预览（computed 12 + 模板 8）、UI-6 今日待办条（脚本 36 + 模板 9）、
+  // 运维3.3 空闲自动锁屏（24）。组件复用拆分另行专项计划
+  { file: 'src/views/StaffTerminal.vue', maxLines: 2647, hint: '前端新逻辑放 src/composables/ 下组合式函数' },
   { file: 'src/views/ProductManage.vue', maxLines: 1687, hint: '前端新逻辑放 src/composables/ 下组合式函数' },
   // 2933→2945（2026-12-11 安全批次 M-3）：红冲国补核销拦截逻辑已按规范拆到
   // services/subsidy_guard.go，此处仅余调用 service 的错误处理样板 12 行

@@ -166,10 +166,11 @@ onMounted(changePeriod)
       <el-date-picker v-model="customDateRange" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期" end-placeholder="结束日期" @change="changePeriod" />
     </div>
 
-    <!-- 分账提示：工程开销独立成账，这里不提供入口，避免两边重复记账（SRS R11） -->
+    <!-- 分账提示：工程开销独立成账，这里不提供入口，避免两边重复记账（SRS R11）；
+         同时区分资金总览入口（2026-12-11 审查 UI-3） -->
     <div class="engineering-expense-hint">
       <span class="hint-dot" aria-hidden="true"></span>
-      <span>工程开销请到「<router-link to="/admin/engineering/expenses">工程 → 工程开销</router-link>」记录，避免两边重复记账。</span>
+      <span>本页记<b>日常收支流水</b>；工程专项开销请到「<router-link to="/admin/engineering/expenses">工程 → 工程开销</router-link>」记录；资金总览与账户划拨在「<router-link to="/admin/finance">资金</router-link>」。关联订单记退款/渠道奖励时，下方会显示该订单已付与奖励状态，防止重复登记。</span>
     </div>
 
     <BookkeepingSummary :summary="summary" :net-amount="netAmount" :total-balance="totalBalance" :fund-account-count="fundAccounts.length" :period-label="periodLabel" :loading="loading" />

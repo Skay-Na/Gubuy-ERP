@@ -165,6 +165,15 @@
         </div>
       </div>
 
+      <!-- 今日待办条：开单数 / 待收尾款 / 打卡状态闭环（2026-12-11 审查 UI-6） -->
+      <div class="bg-white border-b border-slate-50 px-4 md:px-6 py-1.5 flex items-center gap-4 text-[10px] md:text-xs text-slate-500">
+        <span>今日开单 <b class="text-blue-600 tabular-nums">{{ todayOrderCount }}</b> 单</span>
+        <span :class="todoPendingBalanceCount > 0 ? 'text-orange-600 font-bold' : ''">待收尾款 <b class="tabular-nums">{{ todoPendingBalanceCount }}</b> 笔 · ¥{{ todoPendingBalanceAmount.toFixed(2) }}</span>
+        <span class="ml-auto" :class="todayAttendance?.check_in ? 'text-green-500' : 'text-red-400 font-bold'">
+          {{ !todayAttendance?.check_in ? '今日未打卡' : (todayAttendance?.check_out ? '今日已打卡下班' : '在岗 · 记得下班打卡') }}
+        </span>
+      </div>
+
       <!-- Compact Search & Filter Bar -->
       <div class="bg-white border-b border-slate-50 px-4 md:px-6 py-2 md:py-3 shadow-sm flex flex-col gap-2">
         <div class="flex flex-wrap gap-2 w-full items-center">
@@ -691,6 +700,13 @@
                 <span v-if="wipeZeroAmount > 0" class="text-[10px] text-emerald-500">抹零优惠 -¥{{ wipeZeroAmount.toFixed(2) }}</span>
                 <span class="text-2xl font-black text-blue-600 leading-none">¥{{ actualReceipt.toFixed(2) }}</span>
               </div>
+            </div>
+            <!-- 国补单实时账务预览：与管理端一致，方便与 POS 小票核对（2026-12-11 审查 UI-2） -->
+            <div v-if="subsidyPreview" class="p-2 rounded-lg border border-orange-100 bg-orange-50 text-[10px] space-y-0.5 mb-2">
+              <div class="font-bold text-orange-600">实时账务预览 · 国补单</div>
+              <div class="flex justify-between"><span class="text-slate-500">客户实付（自付部分）</span><b class="text-slate-700">¥{{ subsidyPreview.customerPay.toFixed(2) }}</b></div>
+              <div class="flex justify-between"><span class="text-slate-500">公户入账（POS 原始金额）</span><b class="text-slate-700">{{ subsidyPreview.publicInflow === null ? '尾款结算时确认' : `¥${subsidyPreview.publicInflow.toFixed(2)}` }}</b></div>
+              <div class="flex justify-between"><span class="text-slate-500">待收国补 15%（政府回款）</span><b class="text-orange-600">¥{{ subsidyPreview.pendingSubsidy.toFixed(2) }}</b></div>
             </div>
             <div class="flex gap-2">
               <el-button class="flex-1 !h-10 !rounded-xl !border-none !bg-slate-50 !text-slate-400 !m-0" @click="drawerVisible = false">
@@ -1672,6 +1688,7 @@ const verifyPin = async () => {
       localStorage.setItem('pos_current_employee', JSON.stringify(currentEmployee.value))
       fetchOrderBackdateSetting()
       await fetchTodayAttendance()
+      fetchTodayTodo()
       fetchCategories() // 登录成功后再拉取品类数据
       fetchProducts()
       fetchAccounts()
@@ -2064,6 +2081,56 @@ const mixedPaymentRemaining = computed(() => {
   return Number((mixedPaymentTarget.value - mixedPaymentTotal.value).toFixed(2))
 })
 
+// 员工端今日待办：今日开单数 + 本人待收尾款（后端按员工 token 自动限定归属）（2026-12-11 审查 UI-6）
+const todayOrderCount = ref(0)
+const todoPendingBalanceCount = ref(0)
+const todoPendingBalanceAmount = ref(0)
+const fetchTodayTodo = async () => {
+  if (!currentEmployee.value) return
+  const paidOf = order => Number(order.payment_status === 2 ? order.actual_pay_amount : order.deposit_amount || 0)
+  try {
+    // 今日开单数
+    const todayRes = await fetchOrdersApi({
+      order_status: '1',
+      start_date: dayjs().startOf('day').toISOString(),
+      end_date: dayjs().endOf('day').toISOString(),
+      page: 1,
+      page_size: 200
+    })
+    if (todayRes.data.code === 200) {
+      todayOrderCount.value = Number(todayRes.data.total) || (todayRes.data.data || []).length
+    }
+  } catch (e) { /* 待办条拉取失败不打扰收银主流程 */ }
+  try {
+    // 待收尾款（不限日期，本人全部未结清订单）
+    const pendingRes = await fetchOrdersApi({ order_status: '1', payment_status: '1', page: 1, page_size: 500 })
+    if (pendingRes.data.code === 200) {
+      const list = pendingRes.data.data || []
+      let count = 0
+      let amount = 0
+      for (const order of list) {
+        const remain = Math.max(0, Number(order.total_amount || 0) - paidOf(order))
+        if (remain > 0.001) { count += 1; amount += remain }
+      }
+      todoPendingBalanceCount.value = count
+      todoPendingBalanceAmount.value = Number(amount.toFixed(2))
+    }
+  } catch (e) { /* 同上，静默降级 */ }
+}
+// 实时账务预览（国补单）：与管理端 CheckoutPanel 口径一致，方便与 POS 小票核对（2026-12-11 审查 UI-2）
+const subsidyPreview = computed(() => {
+  if (!isSubsidized.value) return null
+  let publicInflow = null
+  if (!isDepositMode.value) {
+    if (paymentMethod.value === 3) {
+      publicInflow = actualReceipt.value + subsidyAmount.value
+    } else if (paymentMethod.value === 4) {
+      publicInflow = Number(mixedPaymentAmounts.value[3] || 0)
+    }
+  }
+  return { customerPay: actualReceipt.value, publicInflow, pendingSubsidy: subsidyAmount.value }
+})
+
 const handleWipeZero = () => {
   const diff = mixedPaymentRemaining.value
   ElMessageBox.confirm(`确定要抹去差额 ${diff.toFixed(2)} 元吗？`, '抹零确认', {
@@ -2239,6 +2306,7 @@ onMounted(() => {
   checkMobile()
   window.addEventListener('resize', checkMobile)
   window.addEventListener('popstate', handlePopState)
+  startActivityWatch()
 
   // 恢复登录状态
   const savedEmployee = localStorage.getItem('pos_current_employee')
@@ -2247,6 +2315,7 @@ onMounted(() => {
     try {
       currentEmployee.value = JSON.parse(savedEmployee)
       fetchOrderBackdateSetting()
+      fetchTodayTodo()
       fetchTodayAttendance().then(() => {
         fetchCategories() // 恢复自动登录时拉取品类数据
         fetchProducts()
@@ -2263,11 +2332,33 @@ onMounted(() => {
   fetchEmployees() // 仅在未登录时安全拉取脱敏员工列表，绝不在此发起 fetchCategories 避免未授权 401 闪退
 })
 
+// ---------- 空闲自动锁屏（2026-12-11 审查 运维3.3：共用平板防员工 A 账号被 B 误用开单） ----------
+const IDLE_LOCK_MS = 10 * 60 * 1000 // 空闲 10 分钟自动退回 PIN 登录
+let lastActivityAt = Date.now()
+let idleCheckTimer = null
+const markActivity = () => { lastActivityAt = Date.now() }
+const startActivityWatch = () => {
+  if (idleCheckTimer) return
+  ;['pointerdown', 'keydown', 'touchstart', 'wheel'].forEach(evt => window.addEventListener(evt, markActivity, { passive: true }))
+  idleCheckTimer = setInterval(() => {
+    if (!currentEmployee.value) return
+    if (Date.now() - lastActivityAt < IDLE_LOCK_MS) return
+    // 正在收款/有弹窗打开时不强制锁屏，避免打断进行中的业务
+    const busy = loading.value || drawerVisible.value || forceCheckInVisible.value ||
+      ordersDrawerVisible.value || deliveryDialogVisible.value || installDialogVisible.value ||
+      detailDialogVisible.value || categoryDialogVisible.value || staffProductDialogVisible.value
+    if (busy) { lastActivityAt = Date.now(); return }
+    resetTerminalSession()
+    ElMessage.warning('已空闲超过 10 分钟，为防止串号开单已自动退出，请重新登录')
+  }, 30 * 1000)
+}
+
 onUnmounted(() => {
   window.removeEventListener('resize', checkMobile)
   window.removeEventListener('popstate', handlePopState)
   window.removeEventListener('pos-auth-expired', resetTerminalSession)
   if (productSearchTimer) clearTimeout(productSearchTimer)
+  if (idleCheckTimer) { clearInterval(idleCheckTimer); idleCheckTimer = null }
 })
 </script>
 

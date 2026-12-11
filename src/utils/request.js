@@ -25,9 +25,31 @@ const clearPosAuth = () => {
   window.dispatchEvent(new CustomEvent('pos-auth-expired'))
 }
 
+// 弱网提交防重：同一（方法+地址+参数）的写请求还在飞行中时，重复发起会被拦截并提示
+// （2026-12-11 审查 UI-8）。GET/轮询不受影响；PIN 校验请求放行（登录重试是合理场景）。
+const inflightRequests = new Map()
+const buildDedupeKey = config => {
+  if (!config) return null
+  const method = (config.method || 'get').toLowerCase()
+  if (['get', 'head', 'options'].includes(method)) return null
+  if (isPinVerifyRequest(config)) return null
+  return `${method.toUpperCase()} ${config.url} ${JSON.stringify(config.data || {})} ${JSON.stringify(config.params || {})}`
+}
+
 // 请求拦截器
 service.interceptors.request.use(
   config => {
+    const dedupeKey = buildDedupeKey(config)
+    if (dedupeKey) {
+      if (inflightRequests.has(dedupeKey)) {
+        const err = new Error('正在处理中，请勿重复点击')
+        err.__deduped = true
+        ElMessage.warning(err.message)
+        return Promise.reject(err)
+      }
+      inflightRequests.set(dedupeKey, Date.now())
+      config.__dedupeKey = dedupeKey
+    }
     const token = isTerminalRoute()
       ? localStorage.getItem('pos_token')
       : localStorage.getItem('erp_token')
@@ -65,6 +87,9 @@ const handleUnauthorized = (config, terminalMessage, adminMessage, isBlobRequest
 // 响应拦截器
 service.interceptors.response.use(
   response => {
+    if (response.config?.__dedupeKey) {
+      inflightRequests.delete(response.config.__dedupeKey)
+    }
     const payload = response.data
     if (payload && payload.code === 401) {
       handleUnauthorized(
@@ -88,6 +113,11 @@ service.interceptors.response.use(
     return response
   },
   error => {
+    if (error.config?.__dedupeKey) {
+      inflightRequests.delete(error.config.__dedupeKey)
+    }
+    // 防重拦截的请求已经提示过"请勿重复点击"，不再叠加通用错误提示
+    if (error.__deduped) return Promise.reject(error)
     console.error('Response error:', error?.response?.status || error?.message || '请求失败')
     const isBlobRequest = error.config?.responseType === 'blob'
     if (error.response && error.response.status === 401) {

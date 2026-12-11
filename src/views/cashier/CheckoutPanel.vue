@@ -369,6 +369,14 @@
               </div>
             </div>
           </div>
+          <!-- 国补单实时账务预览：与 POS 小票核对 -->
+          <div v-if="subsidyPreview" class="p-3 rounded-xl border border-orange-100 bg-orange-50 text-[11px] space-y-1">
+            <div class="font-bold text-orange-600">实时账务预览 · 国补单</div>
+            <div class="flex justify-between"><span class="text-slate-500">客户实付（自付部分）</span><b class="text-slate-700">¥{{ subsidyPreview.customerPay.toFixed(2) }}</b></div>
+            <div class="flex justify-between"><span class="text-slate-500">公户入账（POS 原始金额）</span><b class="text-slate-700">{{ subsidyPreview.publicInflow === null ? '尾款结算时确认' : `¥${subsidyPreview.publicInflow.toFixed(2)}` }}</b></div>
+            <div class="flex justify-between"><span class="text-slate-500">待收国补 15%（政府回款）</span><b class="text-orange-600">¥{{ subsidyPreview.pendingSubsidy.toFixed(2) }}</b></div>
+            <div class="text-orange-400">开单后请与 POS 小票核对金额</div>
+          </div>
           <el-button type="primary" size="large" class="w-full !h-12 !text-base !rounded-xl !border-none shadow-md shadow-indigo-200 pos-submit-btn" :disabled="cartStore.cart.length === 0 || hasStockViolation" :loading="submitLoading" @click="handleCheckout">
             <span class="font-bold tracking-widest text-[16px]">确认开单</span>
           </el-button>
@@ -660,6 +668,11 @@
 
       <!-- 底部结算悬浮栏 -->
       <div class="absolute bottom-0 left-0 right-0 bg-white border-t border-slate-200 shadow-[0_-10px_20px_rgba(0,0,0,0.03)] z-10 flex flex-col pb-safe">
+        <!-- 国补单实时账务预览（移动端精简行） -->
+        <div v-if="subsidyPreview" class="px-4 py-1.5 text-[10px] text-orange-600 bg-orange-50 flex justify-between items-center">
+          <span>客户实付 ¥{{ subsidyPreview.customerPay.toFixed(2) }} · 公户入 {{ subsidyPreview.publicInflow === null ? '尾款确认' : `¥${subsidyPreview.publicInflow.toFixed(2)}` }}</span>
+          <b>待收国补 ¥{{ subsidyPreview.pendingSubsidy.toFixed(2) }}</b>
+        </div>
         <div class="p-4 flex items-center justify-between bg-white">
            <div class="flex flex-col">
              <div class="text-[10px] text-slate-500 flex gap-2 font-medium">
@@ -784,6 +797,22 @@ const mixedPaymentTarget = computed(() => {
 
 const mixedPaymentRemaining = computed(() => {
   return Number((mixedPaymentTarget.value - mixedPaymentTotal.value).toFixed(2))
+})
+
+// 实时账务预览（国补单）：客户实付 / 公户入账 / 待收国补，方便与 POS 小票核对（2026-12-11 审查 UI-2）
+const subsidyPreview = computed(() => {
+  if (!isSubsidized.value) return null
+  let publicInflow = null
+  if (!isDepositMode.value) {
+    if (paymentMethod.value === 3) {
+      // 单公户：POS 刷原始金额（含国补），国补部分冻结待政府回款
+      publicInflow = actualReceipt.value + subsidyAmount.value
+    } else if (paymentMethod.value === 4) {
+      // 混合支付：公户输入框填 POS 原始金额（含国补）
+      publicInflow = Number(mixedPaymentAmounts.value[3] || 0)
+    }
+  }
+  return { customerPay: actualReceipt.value, publicInflow, pendingSubsidy: subsidyAmount.value }
 })
 
 const handleWipeZero = () => {

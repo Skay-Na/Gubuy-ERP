@@ -54,13 +54,16 @@ type CreateBookkeepingEntryRequest struct {
 
 // BookkeepingOrderOption 记账页面的订单联想选项。
 type BookkeepingOrderOption struct {
-	ID              uint      `json:"id"`
-	OrderNo         string    `json:"order_no"`
-	CustomerName    string    `json:"customer_name"`
-	CustomerPhone   string    `json:"customer_phone"`
-	ActualPayAmount float64   `json:"actual_pay_amount"`
-	OrderType       int       `json:"order_type"`
-	CreatedAt       time.Time `json:"created_at"`
+	ID                uint      `json:"id"`
+	OrderNo           string    `json:"order_no"`
+	CustomerName      string    `json:"customer_name"`
+	CustomerPhone     string    `json:"customer_phone"`
+	ActualPayAmount   float64   `json:"actual_pay_amount"`
+	OrderType         int       `json:"order_type"`
+	CreatedAt         time.Time `json:"created_at"`
+	// 渠道奖励防重：前端展示原订单已付/奖励状态，避免重复记奖励（2026-12-11 审查 UI-3）
+	ReferralFee       float64   `json:"referral_fee"`
+	IsReferralFeePaid bool      `json:"is_referral_fee_paid"`
 }
 
 func validateBookkeepingEntry(req *CreateBookkeepingEntryRequest) error {

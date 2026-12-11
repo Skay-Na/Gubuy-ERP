@@ -271,7 +271,7 @@ onBeforeUnmount(() => { if (imageURL.value) URL.revokeObjectURL(imageURL.value) 
         </template>
         <template v-else>
           <div class="field-grid"><label>支出金额<el-input-number v-model="expense.amount" :min="0" :precision="2" /></label><label>发生日期<el-date-picker v-model="expense.occurred_at" type="date" value-format="YYYY-MM-DD" placeholder="未识别则留空" /></label></div>
-          <div class="field-grid"><label>分类<el-input v-model="expense.category" /></label><label>付款账户<el-select v-model="expense.account_id" placeholder="必须选择"><el-option v-for="account in accounts" :key="account.id" :label="account.name" :value="account.id" /></el-select></label></div>
+          <div class="field-grid"><label>分类<el-input v-model="expense.category" /></label><label>付款账户<el-select v-model="expense.account_id" placeholder="必须选择"><el-option v-for="account in accounts" :key="account.id" :label="`${account.name}${account.id === 3 ? ' · 冻结不可支出' : ''}`" :value="account.id" :disabled="account.id === 3" /></el-select></label></div>
           <label>往来对象<el-input v-model="expense.counterparty" /></label>
           <label>关联订单（{{ channelRewardNeedsOrder ? '渠道奖励必填' : '选填' }}）<el-select :model-value="expense.order_id" filterable remote clearable :remote-method="searchOrders" :loading="searchingOrders" :placeholder="channelRewardNeedsOrder ? '选择本次奖励对应订单' : '不关联订单也可保存'" @change="selectOrder"><el-option v-for="option in orders" :key="option.id" :label="`${option.order_no} · ${option.customer_name}`" :value="option.id" /></el-select></label>
           <el-alert v-if="linkedOrder && channelRewardNeedsOrder" type="info" :closable="false" :title="`保存后将订单 ${linkedOrder.order_no} 的渠道奖励记为实际支出 ¥${Number(expense.amount || 0).toFixed(2)}，并标记已支出`" />

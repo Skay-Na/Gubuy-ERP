@@ -46,10 +46,10 @@
 
       <nav class="side-nav" :class="{ 'is-rail': isIconRail }">
         <div v-if="mobileMenuOpen" class="side-user">
-          <div class="side-user-avatar">王</div>
+          <div class="side-user-avatar">{{ adminInitial }}</div>
           <div class="side-user-meta">
-            <div class="side-user-name">王冲</div>
-            <div class="side-user-role">Store Manager</div>
+            <div class="side-user-name">{{ adminName }}</div>
+            <div class="side-user-role">管理员</div>
           </div>
         </div>
 
@@ -90,24 +90,25 @@
           placement="top-start"
           :width="300"
           trigger="click"
+          @show="loadAdminAccounts"
           popper-style="border-radius: 12px; padding: 18px; box-shadow: 0 12px 32px -8px rgba(15, 23, 42, 0.12), 0 2px 8px -2px rgba(15, 23, 42, 0.06); border: 1px solid #eef2f7;"
         >
           <template #reference>
             <div class="side-profile" :class="{ 'is-rail': isCollapsed }">
-              <div class="side-profile-avatar">王</div>
+              <div class="side-profile-avatar">{{ adminInitial }}</div>
               <div v-if="!isCollapsed" class="side-profile-meta">
-                <span class="side-profile-name">王冲</span>
-                <span class="side-profile-role">Store Manager</span>
+                <span class="side-profile-name">{{ adminName }}</span>
+                <span class="side-profile-role">管理员</span>
               </div>
             </div>
           </template>
           
           <div class="space-y-4">
             <div class="flex items-center gap-3 mb-2">
-              <div class="side-pop-avatar">王</div>
+              <div class="side-pop-avatar">{{ adminInitial }}</div>
               <div>
-                <div class="font-semibold text-[13px] text-slate-900">管理员设置</div>
-                <div class="text-xs text-slate-400 mt-0.5">admin@wonchon.com</div>
+                <div class="font-semibold text-[13px] text-slate-900">{{ adminName }}</div>
+                <div class="text-xs text-slate-400 mt-0.5">登录账号：{{ adminName }}</div>
               </div>
             </div>
             
@@ -119,6 +120,23 @@
                 <el-input v-model="pwdForm.confirm" type="password" placeholder="确认新密码" show-password size="default" />
                 <el-button type="primary" class="w-full !rounded-lg" :loading="pwdLoading" @click="handleUpdatePwd">
                   保存新密码
+                </el-button>
+              </div>
+            </div>
+
+            <div class="pt-4 border-t border-slate-100">
+              <h4 class="text-[11px] font-semibold text-slate-400 mb-3">管理员账号（多人共管可区分操作人）</h4>
+              <div class="space-y-1 mb-3 max-h-28 overflow-y-auto">
+                <div v-for="acc in adminAccounts" :key="acc.id" class="flex items-center justify-between text-xs px-2 py-1.5 rounded-lg bg-slate-50">
+                  <span class="font-bold text-slate-700">{{ acc.username }}</span>
+                  <span class="text-slate-300 text-[10px]">{{ String(acc.created_at || '').slice(0, 10) }}</span>
+                </div>
+              </div>
+              <div class="space-y-2">
+                <el-input v-model="newAdmin.username" placeholder="新用户名" size="small" />
+                <el-input v-model="newAdmin.password" type="password" placeholder="密码（至少 6 位）" show-password size="small" />
+                <el-button type="primary" size="small" class="w-full !rounded-lg" :loading="creatingAdmin" @click="handleCreateAdmin">
+                  新增管理员账号
                 </el-button>
               </div>
             </div>
@@ -174,6 +192,10 @@ import { ElMessage } from 'element-plus'
 const router = useRouter()
 const mobileMenuOpen = ref(false)
 const isCollapsed = ref(false)
+
+// 登录态动态读取：不再硬编码姓名（2026-12-11 审查 UI-7）
+const adminName = computed(() => localStorage.getItem('erp_username') || 'admin')
+const adminInitial = computed(() => (adminName.value || 'A').charAt(0).toUpperCase())
 
 // Auto-hide mobile header on scroll
 // Header is shown only when:
@@ -294,6 +316,44 @@ const handleLogout = () => {
   // 退出前清空本地登录态，避免返回门户后残留 Token
   clearAuth()
   router.push('/')
+}
+
+// ---------- 多管理员账号管理（2026-12-11 审查 运维3.4） ----------
+import { fetchAdminAccounts, createAdminAccount } from '../api/auth'
+
+const adminAccounts = ref([])
+const newAdmin = ref({ username: '', password: '' })
+const creatingAdmin = ref(false)
+
+const loadAdminAccounts = async () => {
+  try {
+    const res = await fetchAdminAccounts()
+    if (res.data.code === 200) adminAccounts.value = res.data.data || []
+  } catch (error) { /* 列表拉取失败静默降级 */ }
+}
+
+const handleCreateAdmin = async () => {
+  if (!newAdmin.value.username.trim() || !newAdmin.value.password) {
+    ElMessage.warning('请填写新用户名和密码')
+    return
+  }
+  if (newAdmin.value.password.length < 6) {
+    ElMessage.warning('密码至少 6 位')
+    return
+  }
+  creatingAdmin.value = true
+  try {
+    const res = await createAdminAccount({ username: newAdmin.value.username.trim(), password: newAdmin.value.password })
+    if (res.data.code === 200) {
+      ElMessage.success('管理员账号已创建')
+      newAdmin.value = { username: '', password: '' }
+      await loadAdminAccounts()
+    }
+  } catch (error) {
+    ElMessage.error(error.response?.data?.msg || '创建失败')
+  } finally {
+    creatingAdmin.value = false
+  }
 }
 
 const handleKeydown = (e) => {

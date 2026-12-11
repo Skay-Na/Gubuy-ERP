@@ -79,16 +79,23 @@
           />
         </div>
 
-        <el-input 
-          v-if="isInitialized"
-          v-model="adminPassword" 
-          type="password" 
-          placeholder="登录密码" 
-          show-password 
-          size="large"
-          @keyup.enter="handleAdminLogin"
-          class="mb-4"
-        />
+        <div v-if="isInitialized" class="mb-4">
+          <el-input
+            v-model="adminLoginUsername"
+            placeholder="用户名（单管理员可留空）"
+            size="large"
+            class="mb-3"
+            @keyup.enter="handleAdminLogin"
+          />
+          <el-input
+            v-model="adminPassword"
+            type="password"
+            placeholder="登录密码"
+            show-password
+            size="large"
+            @keyup.enter="handleAdminLogin"
+          />
+        </div>
 
         <el-button 
           v-if="isInitialized"
@@ -130,6 +137,8 @@ const initializing = ref(false)
 const adminDialogVisible = ref(false)
 const adminPassword = ref('')
 const loggingIn = ref(false)
+// 多管理员：可输入用户名登录（运维 3.4）；留空=单管理员旧行为，记忆上次登录用户名
+const adminLoginUsername = ref(localStorage.getItem('erp_last_admin_username') || '')
 
 const checkAdminStatus = async () => {
   try {
@@ -151,10 +160,11 @@ const goToAdmin = () => {
 
 const handleAdminLogin = async () => {
   if (!adminPassword.value) return
-  
+
   loggingIn.value = true
   try {
     const res = await verifyAdmin({
+      username: adminLoginUsername.value.trim() || undefined,
       password: adminPassword.value
     })
     if (res.data.code === 200) {
@@ -162,6 +172,7 @@ const handleAdminLogin = async () => {
       // 保存 Token 和用户名，以便路由守卫放行和拦截器注入
       localStorage.setItem('erp_token', res.data.data.token)
       localStorage.setItem('erp_username', res.data.data.username)
+      localStorage.setItem('erp_last_admin_username', res.data.data.username)
       adminDialogVisible.value = false
       router.push('/admin')
     }

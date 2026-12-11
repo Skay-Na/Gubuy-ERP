@@ -919,7 +919,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted, computed, nextTick, watch } from 'vue'
+import { ref, onMounted, onUnmounted, computed, nextTick, watch, h } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   fetchOrders as fetchOrdersApi,
@@ -983,6 +983,7 @@ const handleViewportResize = () => {
 
 const filterTabs = [
   { label: '全部订单', value: 'all' },
+  { label: '本月订单', value: 'this_month' },
   { label: '已归档', value: 'archive' },
   { label: '已删除员工待跟进', value: 'deleted_employee_todo' },
   { label: '待处理', value: 'todo' },
@@ -993,6 +994,7 @@ const filterTabs = [
 ]
 
 const mobileFilterTabs = [
+  { label: '本月', value: 'this_month' },
   { label: '已归档', value: 'archive' },
   { label: '已删除员工待跟进', value: 'deleted_employee_todo' },
   { label: '待处理', value: 'todo' },
@@ -1081,6 +1083,10 @@ const buildOrderQueryParams = () => {
   if (selectedMonth.value) {
     params.start_date = dayjs(selectedMonth.value).startOf('month').toISOString()
     params.end_date = dayjs(selectedMonth.value).endOf('month').toISOString()
+  } else if (activeTab.value === 'this_month') {
+    // 快捷页签：本月订单（用户未手动选月份时按当前自然月过滤；2026-12-11 审查 UI-5）
+    params.start_date = dayjs().startOf('month').toISOString()
+    params.end_date = dayjs().endOf('month').toISOString()
   }
   Object.keys(params).forEach(key => {
     if (params[key] === '' || params[key] === null || params[key] === undefined) delete params[key]
@@ -1409,8 +1415,34 @@ const confirmPayBalance = async () => {
   } catch (error) { ElMessage.error(error.response?.data?.msg || '操作失败') } finally { payBalanceLoading.value = false }
 }
 
+// 取消/红冲前的影响预览（2026-12-11 审查 UI-1：高危操作先看影响再确认）
+const orderPaidAmount = (row) => Number(row.payment_status === 2 ? row.actual_pay_amount : row.deposit_amount || 0)
+const buildCancelImpactNodes = (row, isReversal) => {
+  const paid = orderPaidAmount(row)
+  return h('div', { style: 'line-height:1.9;font-size:13px;text-align:left' }, [
+    h('p', { style: 'font-weight:700;margin:0 0 6px' }, `${row.order_no} · ${row.customer_name || '散客'} · 录单 ${formatDate(row.created_at).slice(0, 10)}`),
+    h('p', { style: 'margin:0' }, [
+      h('span', null, '订单金额 '),
+      h('b', null, `¥${formatMoney(row.total_amount)}`),
+      h('span', null, ' · 已收 '),
+      h('b', { style: 'color:#e11d48' }, `¥${formatMoney(paid)}`),
+      h('span', null, `（${getPaymentMethodLabel(row.payment_method)}${row.payment_method === 4 ? ` ${getPaymentBreakdownText(row.payment_breakdown)}` : ''}）`)
+    ]),
+    row.subsidy_status !== 0
+      ? h('p', { style: 'margin:0;color:#b45309;font-weight:600' }, `国补单（${getSubsidyLabel(row.subsidy_status)}）：若已在国补管理核销回款，系统会拦截取消，需先撤销核销`)
+      : null,
+    h('p', { style: 'margin:6px 0 0;color:#b45309' }, isReversal
+      ? '影响：反向冲回全部库存与已收款项（按原支付账户全额退款），原订单标记已取消，之后必须重开包含全部商品和赠品的新单'
+      : '影响：已收金额按原支付账户全额退款红冲；全部商品库存回滚；订单归档为已取消')
+  ])
+}
+
 const handleCancel = (row) => {
-  ElMessageBox.confirm(`确认取消订单 ${row.order_no}？此操作将退还已收金额并回滚库存！`, '高危操作', { type: 'error' }).then(async () => {
+  ElMessageBox.confirm(buildCancelImpactNodes(row, false), '高危操作 · 取消订单', {
+    type: 'error',
+    confirmButtonText: '确认取消（退款+回滚库存）',
+    cancelButtonText: '再检查一下'
+  }).then(async () => {
     try {
       const res = await cancelOrder(row.id)
       if (res.data.code === 200) { fetchOrders(); ElMessage.success('订单已取消') }
@@ -1419,13 +1451,17 @@ const handleCancel = (row) => {
 }
 
 const handleReversalCancel = (row) => {
-  ElMessageBox.confirm(
-    `确认对已履约订单 ${row.order_no} 执行红冲重开？系统会反向冲回库存和已收款项，并将原订单标记为已取消。完成后必须重新录入包含全部商品和赠品的正确新单。`,
-    '红冲重开确认',
+  const tail = String(row.order_no || '').slice(-4)
+  ElMessageBox.prompt(
+    buildCancelImpactNodes(row, true),
+    '红冲重开 · 影响预览与二次确认',
     {
       type: 'error',
       confirmButtonText: '确认红冲',
-      cancelButtonText: '再检查一下'
+      cancelButtonText: '再检查一下',
+      inputPlaceholder: `输入订单号后四位 ${tail} 以确认`,
+      inputPattern: new RegExp(`${tail}$`),
+      inputErrorMessage: `订单号后四位不匹配，请输入 ${tail}`
     }
   ).then(async () => {
     try {

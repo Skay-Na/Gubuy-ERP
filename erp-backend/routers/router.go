@@ -140,6 +140,9 @@ func SetupRouter() *gin.Engine {
 			auth.POST("/employees/check-out", controllers.CheckOut)
 			auth.GET("/employees/attendance-logs", controllers.GetDailyAttendance)
 			auth.PUT("/admin/password", middlewares.AdminAuthRequired(), controllers.UpdateAdminPassword)
+			// 多管理员账号管理（运维 3.4）：列出/新增管理员，仅管理员可用
+			auth.GET("/admin/accounts", middlewares.AdminAuthRequired(), controllers.ListAdminAccounts)
+			auth.POST("/admin/accounts", middlewares.AdminAuthRequired(), controllers.CreateAdminAccount)
 			auth.GET("/subsidy/summary", middlewares.AdminAuthRequired(), controllers.GetSubsidySummary)
 			auth.GET("/subsidy/settlements", middlewares.AdminAuthRequired(), controllers.GetSubsidySettlements)
 			auth.POST("/subsidy/settle", middlewares.AdminAuthRequired(), controllers.CreateSubsidySettlement)

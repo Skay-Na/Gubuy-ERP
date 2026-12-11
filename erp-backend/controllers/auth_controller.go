@@ -18,7 +18,14 @@ type UpdateAdminPasswordRequest struct {
 }
 
 type VerifyAdminPasswordRequest struct {
+	// Username 可选：多管理员场景按用户名登录（运维 3.4）；留空时兼容旧门户登录=第一条管理员记录
+	Username string `json:"username"`
 	Password string `json:"password" binding:"required"`
+}
+
+type CreateAdminAccountRequest struct {
+	Username string `json:"username" binding:"required"`
+	Password string `json:"password" binding:"required,min=6"`
 }
 
 type InitAdminRequest struct {
@@ -105,8 +112,13 @@ func VerifyAdminPassword(c *gin.Context) {
 		return
 	}
 
+	// 多管理员：传了用户名按用户名定位；未传保持旧行为（单管理员=第一条记录，向后兼容）
 	var admin models.AdminUser
-	if err := config.DB.First(&admin).Error; err != nil {
+	query := config.DB
+	if req.Username != "" {
+		query = query.Where("username = ?", req.Username)
+	}
+	if err := query.First(&admin).Error; err != nil {
 		FailNotFound(c, "未找到管理员账户")
 		return
 	}
@@ -194,4 +206,61 @@ func InitAdmin(c *gin.Context) {
 	}
 
 	OKWithMsg(c, "系统初始化成功", nil)
+}
+
+// ListAdminAccounts 多管理员：列出管理员账号（运维 3.4，不回传密码）
+// @Summary ListAdminAccounts
+// @Description 列出全部管理员账号
+// @Tags Admin
+// @Produce json
+// @Success 200 {object} APIResponse "成功响应"
+// @Security ApiKeyAuth
+// @ID get_api_admin_accounts
+// @Router /api/admin/accounts [get]
+func ListAdminAccounts(c *gin.Context) {
+	var admins []models.AdminUser
+	if err := config.DB.Select("id, username, created_at, updated_at").Order("id").Find(&admins).Error; err != nil {
+		FailInternal(c, "查询管理员账号失败")
+		return
+	}
+	OK(c, admins)
+}
+
+// CreateAdminAccount 新增管理员账号（运维 3.4：多人共管时可在操作历史中区分操作人）
+// @Summary CreateAdminAccount
+// @Description 新增管理员账号（密码 bcrypt 存储）
+// @Tags Admin
+// @Accept json
+// @Produce json
+// @Param body body CreateAdminAccountRequest true "新管理员账号参数"
+// @Success 200 {object} APIResponse "成功响应"
+// @Security ApiKeyAuth
+// @ID post_api_admin_accounts
+// @Router /api/admin/accounts [post]
+func CreateAdminAccount(c *gin.Context) {
+	var req CreateAdminAccountRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		FailBadRequest(c, "参数错误：用户名必填，密码至少 6 位")
+		return
+	}
+
+	var count int64
+	config.DB.Model(&models.AdminUser{}).Where("username = ?", req.Username).Count(&count)
+	if count > 0 {
+		FailBadRequest(c, "用户名已存在")
+		return
+	}
+
+	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+	if err != nil {
+		FailInternal(c, "密码加密失败")
+		return
+	}
+
+	if err := config.DB.Create(&models.AdminUser{Username: req.Username, Password: string(hashedPassword)}).Error; err != nil {
+		FailInternal(c, "创建管理员账号失败")
+		return
+	}
+
+	OKWithMsg(c, "管理员账号已创建", nil)
 }

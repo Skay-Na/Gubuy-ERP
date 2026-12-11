@@ -45,7 +45,7 @@ const isChannelRewardCategory = computed(() => form.category.trim() === '渠道�
 const orderLinkRequired = computed(() => form.entry_type === 2 && isChannelRewardCategory.value)
 const channelRewardRequiresExpense = computed(() => form.entry_type !== 2 && isChannelRewardCategory.value)
 const canSubmit = computed(() =>
-  Boolean(form.account_id && form.category.trim() && Number(form.amount) > 0 && (!orderLinkRequired.value || form.order_id) && !channelRewardRequiresExpense.value && !props.submitting)
+  Boolean(form.account_id && form.category.trim() && Number(form.amount) > 0 && (!orderLinkRequired.value || form.order_id) && !channelRewardRequiresExpense.value && !(form.entry_type === 2 && form.account_id === 3) && !props.submitting)
 )
 const selectedOrder = computed(() => orderOptions.value.find(order => order.id === form.order_id))
 const linkedOrderField = computed(() => orderLinkedCategories[form.category.trim()] || '')
@@ -63,6 +63,10 @@ watch(
   () => form.entry_type,
   (type) => {
     form.category = type === 1 ? incomeCategories[0] : expenseCategories[0]
+    // 切到支出时若当前账户是公户：公户冻结不可支出，回落到默认支出账户（2026-12-11 审查 UI-1）
+    if (type === 2 && form.account_id === 3) {
+      form.account_id = props.accounts.find(account => account.is_default_expense)?.id || props.accounts.find(account => account.id !== 3)?.id || null
+    }
   }
 )
 
@@ -147,7 +151,7 @@ onMounted(() => searchOrders(''))
       <label class="form-field">
         <span>资金账户</span>
         <el-select v-model="form.account_id" placeholder="选择账户" class="full-width">
-          <el-option v-for="account in accounts" :key="account.id" :label="account.name" :value="account.id" />
+          <el-option v-for="account in accounts" :key="account.id" :label="`${account.name}${account.id === 3 && form.entry_type === 2 ? ' · 冻结不可支出' : ''}`" :value="account.id" :disabled="form.entry_type === 2 && account.id === 3" />
         </el-select>
         <small v-if="selectedAccount"><el-icon><Wallet /></el-icon> 当前余额 ¥{{ Number(selectedAccount.balance || 0).toFixed(2) }}</small>
       </label>
@@ -183,10 +187,10 @@ onMounted(() => searchOrders(''))
           @change="selectOrder"
         >
           <el-option v-for="order in orderOptions" :key="order.id" :label="`${order.order_no} · ${order.customer_name || '散客'}`" :value="order.id">
-            <div class="order-option"><div><b>{{ order.order_no }}</b><small>{{ order.customer_name || '散客' }} · {{ order.customer_phone || '无电话' }}</small></div><strong>¥{{ Number(order.actual_pay_amount || 0).toFixed(2) }}</strong></div>
+            <div class="order-option"><div><b>{{ order.order_no }}</b><small>{{ order.customer_name || '散客' }} · {{ order.customer_phone || '无电话' }}{{ order.is_referral_fee_paid ? ' · 渠道奖励已支出' : '' }}</small></div><strong>¥{{ Number(order.actual_pay_amount || 0).toFixed(2) }}</strong></div>
           </el-option>
         </el-select>
-        <small v-if="selectedOrder"><el-icon><Link /></el-icon> 已关联 {{ selectedOrder.order_no }}</small>
+        <small v-if="selectedOrder"><el-icon><Link /></el-icon> 已关联 {{ selectedOrder.order_no }} · 已付 ¥{{ Number(selectedOrder.actual_pay_amount || 0).toFixed(2) }}<template v-if="selectedOrder.is_referral_fee_paid"> · <b style="color:#e11d48">渠道奖励已支出（勿重复登记）</b></template><template v-else-if="isChannelRewardCategory"> · 渠道奖励未支出</template></small>
       </label>
       <label class="form-field">
         <span>发生时间 <i>默认现在</i></span>
