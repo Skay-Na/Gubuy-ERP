@@ -462,6 +462,9 @@ function Invoke-OpenSshCopy {
   # 对长单行输入只解出第一个块（实测 5248 字符只解出 94 字节）。
   function Invoke-RemoteScript {
     param([string]$Script, [switch]$Capture)
+    # 剥掉 CR：git autocrlf 可能把本脚本工作副本转成 CRLF，here-string 里的 \r
+    # 会让软路由 BusyBox sh 报 "syntax error: unexpected word"（2026-12-11 实测踩坑）
+    $Script = $Script -replace "`r", ""
     $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Script))
     $wrapped = "echo $b64 | openssl enc -d -base64 -A | sh"
   if ($script:PlinkExe) {
