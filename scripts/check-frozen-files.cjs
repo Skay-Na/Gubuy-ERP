@@ -25,7 +25,9 @@ const ROOT = path.resolve(__dirname, '..');
 const FROZEN_FILES = [
   { file: 'src/views/StaffTerminal.vue', maxLines: 2556, hint: '前端新逻辑放 src/composables/ 下组合式函数' },
   { file: 'src/views/ProductManage.vue', maxLines: 1687, hint: '前端新逻辑放 src/composables/ 下组合式函数' },
-  { file: 'erp-backend/controllers/order_controller.go', maxLines: 2933, hint: '后端新逻辑放 erp-backend/services/ 下新建 service' },
+  // 2933→2945（2026-12-11 安全批次 M-3）：红冲国补核销拦截逻辑已按规范拆到
+  // services/subsidy_guard.go，此处仅余调用 service 的错误处理样板 12 行
+  { file: 'erp-backend/controllers/order_controller.go', maxLines: 2945, hint: '后端新逻辑放 erp-backend/services/ 下新建 service' },
 ];
 
 function countLinesWcStyle(absPath) {
