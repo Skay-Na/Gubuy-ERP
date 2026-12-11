@@ -113,6 +113,14 @@ func assertRestoreMarkerAlive(t *testing.T, name string) {
 // 数据库零变动、不写操作历史、不留快照。
 // 注：当前实现对"缺失密码"返回 400（参数缺失），对"密码错误"返回 401；
 // 若验收口径要求缺失也返回 401，需由工程师调整后同步本用例。
+// newMySQLCmd 组装数据库客户端命令并注入密码（MYSQL_PWD 环境变量，与生产执行路径一致）。
+// 测试里创建/清理隔离库、读恢复结果都走这里，保证密码传递方式与被测代码同源。
+func newMySQLCmd(client mysqlClientCommand, args []string) *exec.Cmd {
+	cmd := exec.Command(client.execPath, client.fullArgs(args)...)
+	applyMySQLPass(cmd, client, os.Getenv("DB_PASS"))
+	return cmd
+}
+
 func TestRestoreWithoutAdminPasswordRejected(t *testing.T) {
 	setupAudit(t)
 	ensureRestoreAdmin(t)
@@ -230,13 +238,13 @@ func TestRestoreSuccessRecordsOperationHistory(t *testing.T) {
 	targetDatabase := fmt.Sprintf("erp_restore_qa_test_%d", time.Now().UnixNano())
 	adminArgs := mysqlClientArgs(restoreClient)
 	adminArgs = append(adminArgs[:len(adminArgs)-1], "--execute", "CREATE DATABASE `"+targetDatabase+"` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
-	if output, err := exec.Command(restoreClient.execPath, restoreClient.fullArgs(adminArgs)...).CombinedOutput(); err != nil {
+	if output, err := newMySQLCmd(restoreClient, adminArgs).CombinedOutput(); err != nil {
 		t.Fatalf("创建隔离恢复库失败: %v (%s)", err, output)
 	}
 	t.Cleanup(func() {
 		args := mysqlClientArgs(restoreClient)
 		args = append(args[:len(args)-1], "--execute", "DROP DATABASE IF EXISTS `"+targetDatabase+"`")
-		_, _ = exec.Command(restoreClient.execPath, restoreClient.fullArgs(args)...).CombinedOutput()
+		_, _ = newMySQLCmd(restoreClient, args).CombinedOutput()
 	})
 
 	backupDir := t.TempDir()
@@ -299,7 +307,7 @@ func TestRestoreSuccessRecordsOperationHistory(t *testing.T) {
 	query := fmt.Sprintf("SELECT COUNT(*) FROM products WHERE name = '%s'", markerName)
 	args := mysqlClientArgs(restoreClient)
 	args = append(args[:len(args)-1], "--batch", "--skip-column-names", "--execute", query, targetDatabase)
-	output, err := exec.Command(restoreClient.execPath, restoreClient.fullArgs(args)...).Output()
+	output, err := newMySQLCmd(restoreClient, args).Output()
 	if err != nil {
 		t.Fatalf("查询隔离库失败: %v", err)
 	}

@@ -16,6 +16,14 @@ var allowedSystemSettings = map[string]bool{
 
 // GetSystemSettings 读取系统设置（管理员与员工均可读）。
 // GET /api/system-settings?keys=a,b；不带 keys 返回全部白名单项。
+// @Summary GetSystemSettings
+// @Description 读取系统设置（白名单项）
+// @Tags System
+// @Param keys query string false "逗号分隔的设置键"
+// @Success 200 {object} APIResponse
+// @Security ApiKeyAuth
+// @ID get_api_system_settings
+// @Router /api/system-settings [get]
 func GetSystemSettings(c *gin.Context) {
 	query := config.DB.Where("setting_key IN ?", mapKeys(allowedSystemSettings))
 	if keys := c.Query("keys"); keys != "" {
@@ -42,6 +50,14 @@ func GetSystemSettings(c *gin.Context) {
 
 // UpdateSystemSetting 更新系统设置（仅管理员）。
 // PUT /api/system-settings/:key  body: {"value": "true", "remark": "可选"}
+// @Summary UpdateSystemSetting
+// @Description 更新系统设置（仅管理员）
+// @Tags System
+// @Param key path string true "设置键"
+// @Success 200 {object} APIResponse
+// @Security ApiKeyAuth
+// @ID put_api_system_settings_key
+// @Router /api/system-settings/{key} [put]
 func UpdateSystemSetting(c *gin.Context) {
 	key := c.Param("key")
 	if !allowedSystemSettings[key] {

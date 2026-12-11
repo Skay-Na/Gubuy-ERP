@@ -4,9 +4,9 @@
   "private": true,
   "description": "Gubuy-ERP Agent 服务：基于 pi agent 核心 (earendil-works/pi) 的全新 agent 执行层",
   "type": "module",
-  "engines": {
-    "node": ">=20"
-  },
+    "engines": {
+      "node": ">=22"
+    },
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",

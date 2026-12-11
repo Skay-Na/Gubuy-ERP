@@ -5,6 +5,7 @@ import (
 	"erp-backend/middlewares"
 	"erp-backend/models"
 	"erp-backend/utils"
+	"fmt"
 	"math"
 	"net/http"
 	"sort"
@@ -13,7 +14,20 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/crypto/bcrypt"
 )
+
+// hashPinIfSet 将明文 PIN 转为 bcrypt 哈希；空值原样返回（表示未设置）
+func hashPinIfSet(pin string) (string, error) {
+	if pin == "" {
+		return "", nil
+	}
+	hashed, err := bcrypt.GenerateFromPassword([]byte(pin), bcrypt.DefaultCost)
+	if err != nil {
+		return "", err
+	}
+	return string(hashed), nil
+}
 
 // GetEmployees 获取员工列表
 // @Summary 获取员工列表
@@ -53,6 +67,11 @@ func GetEmployees(c *gin.Context) {
 			"msg":  "获取员工列表失败: " + err.Error(),
 		})
 		return
+	}
+
+	// PinCode 已改为不回传（bcrypt 哈希），仅告知前端是否已设置
+	for i := range employees {
+		employees[i].PinSet = employees[i].PinCode != ""
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -99,11 +118,17 @@ func CreateEmployee(c *gin.Context) {
 
 	pinyinStr, pinyinInitial := utils.GetPinyin(req.Name)
 
+	pinHash, pinErr := hashPinIfSet(req.PinCode)
+	if pinErr != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "PIN 加密失败"})
+		return
+	}
+
 	employee := models.Employee{
 		Name:           req.Name,
 		Phone:          req.Phone,
 		EmpNo:          req.EmpNo,
-		PinCode:        req.PinCode,
+		PinCode:        pinHash,
 		Role:           req.Role,
 		BaseSalary:     req.BaseSalary,
 		CommissionRate: req.CommissionRate,
@@ -181,7 +206,6 @@ func UpdateEmployee(c *gin.Context) {
 		"name":            req.Name,
 		"phone":           req.Phone,
 		"emp_no":          req.EmpNo,
-		"pin_code":        req.PinCode,
 		"role":            req.Role,
 		"base_salary":     req.BaseSalary,
 		"commission_rate": req.CommissionRate,
@@ -190,6 +214,24 @@ func UpdateEmployee(c *gin.Context) {
 		"outsourced_type": req.OutsourcedType,
 		"pinyin":          pinyinStr,
 		"pinyin_initial":  pinyinInitial,
+	}
+
+	// PIN 更新规则（PinCode 已哈希存储，不再回传明文，前端留空=保持不变）：
+	// 外协员工 → 清空 PIN；前端传空 → 保持现有 PIN；传新值 → 哈希后更新
+	if req.IsOutsourced {
+		updates["pin_code"] = ""
+	} else if req.PinCode != "" {
+		pinHash, pinErr := hashPinIfSet(req.PinCode)
+		if pinErr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "PIN 加密失败"})
+			return
+		}
+		updates["pin_code"] = pinHash
+	}
+
+	// PIN 发生变化（含清空）时递增令牌版本，使该员工已签发的终端 Token 立即失效
+	if _, pinChanged := updates["pin_code"]; pinChanged {
+		defer middlewares.BumpTokenEpoch()
 	}
 
 	if err := config.DB.Model(&employee).Updates(updates).Error; err != nil {
@@ -639,8 +681,9 @@ func GetCommissionReport(c *gin.Context) {
 func GetEmployeesSimple(c *gin.Context) {
 	var employees []models.Employee
 	today := time.Now().In(time.Local).Format("2006-01-02")
-	// 我们只查询 id, name, emp_no, is_outsourced, outsourced_type 这几列，排除底薪和密码
-	if err := config.DB.Select("id, name, emp_no, is_outsourced, outsourced_type").
+	// 我们只查询 id, name, emp_no, is_outsourced, outsourced_type 这几列，排除底薪等敏感信息
+	// （pin_code 仅用于计算 pin_set 标记，本身以 json:"-" 不回传）
+	if err := config.DB.Select("id, name, emp_no, is_outsourced, outsourced_type, pin_code").
 		Where("employment_status = '' OR employment_status = ? OR (employment_status = ? AND (last_working_date IS NULL OR last_working_date >= ?))",
 			models.EmployeeStatusActive, models.EmployeeStatusOffboarding, today).
 		Find(&employees).Error; err != nil {
@@ -649,6 +692,11 @@ func GetEmployeesSimple(c *gin.Context) {
 			"msg":  "获取员工列表失败: " + err.Error(),
 		})
 		return
+	}
+
+	// 告知终端登录页该员工是否已设置 PIN（PinCode 本身不回传）
+	for i := range employees {
+		employees[i].PinSet = employees[i].PinCode != ""
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -675,6 +723,14 @@ func VerifyPin(c *gin.Context) {
 		return
 	}
 
+	// 防爆破：该接口无鉴权且暴露在公网，按 IP+员工ID 限流（15 分钟内失败 10 次即锁定）
+	limitKey := fmt.Sprintf("pin:%s:%d", c.ClientIP(), req.EmployeeID)
+	if !utils.LoginAllowed(limitKey) {
+		remain := utils.LoginLockedRemainSeconds(limitKey)
+		c.JSON(http.StatusTooManyRequests, gin.H{"code": 429, "msg": fmt.Sprintf("尝试次数过多，请 %d 分钟后再试", (remain+59)/60)})
+		return
+	}
+
 	var employee models.Employee
 	if err := config.DB.First(&employee, req.EmployeeID).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"code": 404, "msg": "员工不存在"})
@@ -685,9 +741,26 @@ func VerifyPin(c *gin.Context) {
 		return
 	}
 
-	if employee.PinCode != req.PinCode {
+	// PIN 比对：bcrypt 哈希（$2 开头）走安全比对；历史明文先明文比对，
+	// 验证通过后自动升级为 bcrypt 哈希存储（平滑迁移，无需批量刷库）
+	pinOK := false
+	if strings.HasPrefix(employee.PinCode, "$2") {
+		pinOK = bcrypt.CompareHashAndPassword([]byte(employee.PinCode), []byte(req.PinCode)) == nil
+	} else {
+		pinOK = employee.PinCode == req.PinCode
+	}
+	if !pinOK {
+		utils.RecordLoginFailure(limitKey)
 		c.JSON(http.StatusUnauthorized, gin.H{"code": 401, "msg": "PIN码错误"})
 		return
+	}
+	utils.ResetLoginFailures(limitKey)
+
+	// 历史明文 PIN 平滑升级为 bcrypt 哈希
+	if !strings.HasPrefix(employee.PinCode, "$2") {
+		if hashed, hashErr := bcrypt.GenerateFromPassword([]byte(req.PinCode), bcrypt.DefaultCost); hashErr == nil {
+			config.DB.Model(&employee).UpdateColumn("pin_code", string(hashed))
+		}
 	}
 
 	// 验证成功，为员工签发较长有效期的 JWT Token，避免移动收银端频繁掉登录。
@@ -699,6 +772,7 @@ func VerifyPin(c *gin.Context) {
 
 	// 脱敏后再返回给前端
 	employee.PinCode = ""
+	employee.PinSet = true
 
 	c.JSON(http.StatusOK, gin.H{
 		"code": 200,

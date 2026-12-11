@@ -835,6 +835,20 @@ try {
   Write-Host "镜像包：$TarPath"
   Write-Host "=================================================="
 
+  Write-Step "0/6 体积护栏：冻结大文件行数检查（清单见 scripts\check-frozen-files.cjs）"
+  $nodeExe = Resolve-Tool @("node", "node.exe") @(
+    Get-ChildItem "$env:USERPROFILE\.workbuddy\binaries\node\versions\*\node.exe" -ErrorAction SilentlyContinue |
+      Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+  )
+  if ($nodeExe) {
+    & $nodeExe (Join-Path $PSScriptRoot "check-frozen-files.cjs")
+    if ($LASTEXITCODE -ne 0) {
+      Write-Fail "体积护栏拦截：冻结文件已超限。新逻辑请放到 src/composables/（前端）或 erp-backend/services/（后端）的新文件；确需上调上限请改 scripts\check-frozen-files.cjs 并在提交说明写明原因。"
+    }
+  } else {
+    Write-WarnMsg "未找到 node，跳过体积护栏检查（不影响本次部署）。"
+  }
+
   Write-Step "1/6 部署前检查：确认软路由 SSH 可达"
   $script:RouterIp = Select-RouterHost
   $connType = if ($script:RouterIp -eq $RouterLanIp) { "局域网" } else { "Tailscale" }

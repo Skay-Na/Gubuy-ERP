@@ -52,7 +52,7 @@
         <!-- 普通员工独有配置 -->
         <template v-if="!form.is_outsourced">
           <el-form-item label="收银PIN码">
-            <el-input v-model="form.pin_code" placeholder="4-6位数字，用于终端登录" maxlength="6" />
+            <el-input v-model="form.pin_code" :placeholder="isEdit ? '留空保持现有PIN；输入4-6位数字则修改' : '4-6位数字，用于终端登录'" maxlength="6" />
           </el-form-item>
           <el-form-item label="底薪 (元)">
             <el-input-number v-model="form.base_salary" :min="0" :precision="2" :step="100" class="w-full" />
@@ -402,7 +402,7 @@ const openDialog = (row) => {
       phone: row.phone,
       base_salary: row.base_salary,
       commission_rate_percent: row.commission_rate * 100,
-      pin_code: row.pin_code || '',
+      pin_code: '', // PIN 已哈希存储不再回显；留空=保持现有，输入新值=修改
       entry_date: row.entry_date ? dayjs(row.entry_date).format('YYYY-MM-DD') : null,
       is_outsourced: row.is_outsourced || false,
       outsourced_type: row.outsourced_type || 'install'

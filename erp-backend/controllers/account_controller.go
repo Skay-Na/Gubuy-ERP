@@ -138,13 +138,25 @@ func TransferFunds(c *gin.Context) {
 		}
 	}
 
-	// 1. 加锁并检查源账户（FOR UPDATE 防止并发重复扣款）
-	var fromAcc models.Account
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&fromAcc, req.FromAccountID).Error; err != nil {
+	// 1. 按账户 ID 升序统一加行锁（FOR UPDATE）：所有划拨事务以相同顺序获取锁，
+	//    防止「A→B 与 B→A 并发」时互相持锁等待造成 ABBA 死锁
+	var accs []models.Account
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("id IN ?", []uint{req.FromAccountID, req.ToAccountID}).
+		Order("id ASC").Find(&accs).Error; err != nil || len(accs) != 2 {
 		tx.Rollback()
-		c.JSON(http.StatusNotFound, gin.H{"code": 404, "msg": "源账户不存在"})
+		c.JSON(http.StatusNotFound, gin.H{"code": 404, "msg": "源账户或目标账户不存在"})
 		return
 	}
+	var fromAcc, toAcc models.Account
+	for _, a := range accs {
+		if a.ID == req.FromAccountID {
+			fromAcc = a
+		} else {
+			toAcc = a
+		}
+	}
+
 	if fromAcc.Balance < req.Amount {
 		tx.Rollback()
 		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "msg": fmt.Sprintf("源账户「%s」余额不足（当前 ¥%.2f，划拨 ¥%.2f）", fromAcc.Name, fromAcc.Balance, req.Amount)})
@@ -157,14 +169,7 @@ func TransferFunds(c *gin.Context) {
 		return
 	}
 
-	// 2. 加锁并增加目标账户
-	var toAcc models.Account
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&toAcc, req.ToAccountID).Error; err != nil {
-		tx.Rollback()
-		c.JSON(http.StatusNotFound, gin.H{"code": 404, "msg": "目标账户不存在"})
-		return
-	}
-
+	// 2. 增加目标账户（行锁已在步骤 1 与源账户一同获取）
 	if err := tx.Model(&toAcc).UpdateColumn("balance", gorm.Expr("balance + ?", req.Amount)).Error; err != nil {
 		tx.Rollback()
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "入账失败"})
@@ -266,9 +271,20 @@ func CalibrateAccount(c *gin.Context) {
 	}()
 
 	var account models.Account
-	if err := tx.First(&account, id).Error; err != nil {
+	// FOR UPDATE 行锁：校准期间冻结该账户行，防止并发订单流水基于旧余额写入，
+	// 导致校准用差额覆盖他笔交易刚写入的余额（余额链断裂）
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&account, id).Error; err != nil {
 		tx.Rollback()
 		c.JSON(http.StatusNotFound, gin.H{"code": 404, "msg": "账户不存在"})
+		return
+	}
+
+	// 公户铁律：公户不允许余额校准——校准会写入「系统校准」流水，
+	// 破坏公户仅限销售货款/退款红冲/进货成本/国补回款的流水口径
+	// （2026-12-11 生产数据核实：公户历史上从未被校准，硬禁止不影响存量业务）
+	if account.Name == "公户" {
+		tx.Rollback()
+		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "msg": "公户资金冻结，不允许余额校准；如公户有差额请核对银行流水后按对应业务路径处理"})
 		return
 	}
 

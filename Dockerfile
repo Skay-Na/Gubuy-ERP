@@ -1,7 +1,7 @@
 # --- Stage 1: Build Frontend ---
 # 构建阶段固定跑原生架构（BUILDPLATFORM），前端产物是静态文件与架构无关，
 # 避免 node 在 QEMU 模拟下慢数倍
-FROM --platform=$BUILDPLATFORM node:20-alpine AS frontend-builder
+FROM --platform=$BUILDPLATFORM node:22-alpine AS frontend-builder
 WORKDIR /app
 COPY package*.json ./
 # 使用 cache mount 缓存 npm 依赖
@@ -40,7 +40,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 
 # --- Stage 3: Build agent-service（pi 核心 Agent 服务，TS → dist） ---
 # 构建阶段同样跑原生架构，产物是纯 JS，与目标架构无关
-FROM --platform=$BUILDPLATFORM node:20-alpine AS agent-builder
+FROM --platform=$BUILDPLATFORM node:22-alpine AS agent-builder
 WORKDIR /agent-service
 COPY agent-service/package*.json ./
 RUN --mount=type=cache,target=/root/.npm \
@@ -49,15 +49,15 @@ COPY agent-service/ ./
 RUN npm run build
 
 # --- Stage 4: agent-service 生产运行时依赖（node_modules 仅含 dependencies） ---
-FROM --platform=$BUILDPLATFORM node:20-alpine AS agent-deps
+FROM --platform=$BUILDPLATFORM node:22-alpine AS agent-deps
 WORKDIR /agent-service
 COPY agent-service/package*.json ./
 RUN --mount=type=cache,target=/root/.npm \
     npm ci --omit=dev
 
 # --- Stage 5: Final Runtime ---
-# 运行镜像需要 node 运行时承载 agent-service，因此基镜像从 alpine 换为 node:20-alpine
-FROM node:20-alpine
+# 运行镜像需要 node 运行时承载 agent-service，因此基镜像从 alpine 换为 node:22-alpine
+FROM node:22-alpine
 
 # 安装必要库、mysql 客户端及时间数据，并创建非特权用户
 # apk 源换国内镜像（dl-cdn.alpinelinux.org 直连偶发 I/O 错误）

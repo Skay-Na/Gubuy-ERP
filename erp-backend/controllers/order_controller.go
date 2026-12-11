@@ -1633,6 +1633,24 @@ func cancelOrderWithOptions(c *gin.Context, allowFulfilled bool) {
 		return
 	}
 
+	// 国补核销联动校验：已核销回款的订单不允许直接取消/红冲。
+	// 核销记录（SubsidyReceipt）是回款池→订单的资金分配台账，直接取消订单
+	// 会让台账与订单状态脱节，破坏国补资金口径；须先在国补回款池处理核销。
+	var receiptCount int64
+	if err := tx.Model(&models.SubsidyReceipt{}).Where("order_id = ?", order.ID).Count(&receiptCount).Error; err != nil {
+		tx.Rollback()
+		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "查询国补核销记录失败"})
+		return
+	}
+	if receiptCount > 0 {
+		tx.Rollback()
+		c.JSON(http.StatusBadRequest, gin.H{
+			"code": 400,
+			"msg":  fmt.Sprintf("订单 %s 已有 %d 笔国补回款核销记录，取消/红冲会破坏回款池台账；请先到「国补管理」撤销该订单的核销后再操作", order.OrderNo, receiptCount),
+		})
+		return
+	}
+
 	if !allowFulfilled {
 		for _, item := range order.OrderItems {
 			if item.IsDelivered || item.IsInstalled {

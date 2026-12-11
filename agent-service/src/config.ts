@@ -17,7 +17,8 @@ export const config = {
 		password: process.env.DB_PASS ?? "rootpassword",
 		database: required("DB_NAME", "erp_db"),
 	},
-	jwtSecret: required("JWT_SECRET", "erp_wonchon_default_secret_key_2026_please_change"),
+	// 无默认回退：缺失即启动失败，防止用公开默认密钥静默运行（L-2）
+	jwtSecret: required("JWT_SECRET"),
 	aiConfigSecret: process.env.AI_CONFIG_SECRET || process.env.JWT_SECRET || "",
 	erpApiUrl: (process.env.ERP_API_URL ?? "http://127.0.0.1:8081").replace(/\/$/, ""),
 	envModel: {

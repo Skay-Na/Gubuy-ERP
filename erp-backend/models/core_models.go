@@ -84,7 +84,8 @@ type Employee struct {
 	EmpNo            string         `gorm:"type:varchar(50);uniqueIndex;not null;comment:工号" json:"emp_no"`
 	BaseSalary       float64        `gorm:"type:decimal(10,2);not null;default:0;comment:基本底薪" json:"base_salary"`
 	CommissionRate   float64        `gorm:"type:decimal(5,4);not null;default:0;comment:提成比例" json:"commission_rate"`
-	PinCode          string         `gorm:"type:varchar(10);comment:终端登录PIN码" json:"pin_code"`
+	PinCode          string         `gorm:"type:varchar(100);comment:终端登录PIN码(bcrypt哈希)" json:"-"`
+	PinSet           bool           `gorm:"-" json:"pin_set"` // 是否已设置PIN（PinCode 不再回传明文/哈希）
 	Role             string         `gorm:"type:varchar(50);default:'sales';comment:角色分类(admin/sales/installer等)" json:"role"`
 	Pinyin           string         `gorm:"type:varchar(255);comment:名字全拼" json:"pinyin"`
 	PinyinInitial    string         `gorm:"type:varchar(100);comment:名字首字母" json:"pinyin_initial"`

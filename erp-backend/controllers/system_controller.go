@@ -121,6 +121,7 @@ func ExportBackup(c *gin.Context) {
 	args := []string{"--single-transaction", "--quick", "--hex-blob", "--no-tablespaces"}
 	args = dumpCommand.fullArgs(mysqlClientArgs(dumpCommand, args...))
 	cmd := exec.CommandContext(ctx, dumpCommand.execPath, args...)
+	applyMySQLPass(cmd, dumpCommand, os.Getenv("DB_PASS"))
 	var stderr bytes.Buffer
 	cmd.Stdout = tempFile
 	cmd.Stderr = &stderr
@@ -235,6 +236,7 @@ func ImportBackup(c *gin.Context) {
 
 	args := restoreCommand.fullArgs(mysqlClientArgs(restoreCommand))
 	cmd := exec.CommandContext(ctx, restoreCommand.execPath, args...)
+	applyMySQLPass(cmd, restoreCommand, os.Getenv("DB_PASS"))
 	var stderr bytes.Buffer
 
 	f, err := os.Open(tempPath)
@@ -297,6 +299,7 @@ func createPreRestoreSnapshot(ctx context.Context) (string, error) {
 	args := []string{"--single-transaction", "--quick", "--hex-blob", "--no-tablespaces"}
 	args = dumpCommand.fullArgs(mysqlClientArgs(dumpCommand, args...))
 	cmd := exec.CommandContext(ctx, dumpCommand.execPath, args...)
+	applyMySQLPass(cmd, dumpCommand, os.Getenv("DB_PASS"))
 	var stderr bytes.Buffer
 	cmd.Stdout = snapshotFile
 	cmd.Stderr = &stderr
@@ -374,7 +377,6 @@ func (m mysqlClientCommand) fullArgs(clientArgs []string) []string {
 
 func mysqlClientArgs(client mysqlClientCommand, extraOptions ...string) []string {
 	dbUser := getEnvString("DB_USER", "root")
-	dbPass := os.Getenv("DB_PASS")
 	dbName := getEnvString("DB_NAME", "erp_db")
 
 	sslOption := "--ssl-mode=DISABLED"
@@ -391,12 +393,27 @@ func mysqlClientArgs(client mysqlClientCommand, extraOptions ...string) []string
 		sslOption,
 	}
 	args = append(args, extraOptions...)
-	if dbPass != "" {
-		args = append(args, "-p"+dbPass)
-	}
-
+	// 密码不经命令行传参（-p<pass> 会出现在进程列表中，L-3），
+	// 由 applyMySQLPass 通过环境变量 MYSQL_PWD 注入
 	args = append(args, dbName)
 	return args
+}
+
+// applyMySQLPass 将数据库密码以 MYSQL_PWD 环境变量注入客户端命令：
+// 本地模式 → 子进程环境变量；Docker exec 模式 → exec -e 注入容器内环境变量。
+func applyMySQLPass(cmd *exec.Cmd, client mysqlClientCommand, dbPass string) {
+	if dbPass == "" {
+		return
+	}
+	if len(client.prefix) > 0 {
+		// cmd.Args = [docker路径, "exec", -i, 容器名, 客户端, ...]；在 "exec" 后插入 -e
+		newArgs := make([]string, 0, len(cmd.Args)+2)
+		newArgs = append(newArgs, cmd.Args[0], cmd.Args[1], "-e", "MYSQL_PWD="+dbPass)
+		newArgs = append(newArgs, cmd.Args[2:]...)
+		cmd.Args = newArgs
+	} else {
+		cmd.Env = append(os.Environ(), "MYSQL_PWD="+dbPass)
+	}
 }
 
 func mysqlCommandError(stderr string, err error) string {

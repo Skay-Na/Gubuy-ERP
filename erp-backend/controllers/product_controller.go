@@ -457,6 +457,14 @@ func productWithDeleted(db *gorm.DB) *gorm.DB {
 // DeleteProduct 软删商品（仅管理员）。录错或多余的商品删除后从所有选择列表消失，
 // 历史订单、库存流水、提成报表因 Preload 放行已删记录仍完整可追溯。
 // 防呆：门店/样机/云仓/主仓库存任一不为 0 时拒绝，需先盘点清零，防止库存凭空消失。
+// @Summary DeleteProduct
+// @Description 软删商品（库存不为 0 时拒绝）
+// @Tags Products
+// @Param id path int true "商品ID"
+// @Success 200 {object} APIResponse
+// @Security ApiKeyAuth
+// @ID delete_api_products_id
+// @Router /api/products/{id} [delete]
 func DeleteProduct(c *gin.Context) {
 	id := c.Param("id")
 	var product models.Product

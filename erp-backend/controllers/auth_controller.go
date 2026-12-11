@@ -4,6 +4,8 @@ import (
 	"erp-backend/config"
 	"erp-backend/middlewares"
 	"erp-backend/models"
+	"erp-backend/utils"
+	"fmt"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -72,7 +74,10 @@ func UpdateAdminPassword(c *gin.Context) {
 		return
 	}
 
-	OKWithMsg(c, "密码修改成功", nil)
+	// 令牌版本递增：使所有已签发 Token（含当前会话）立即失效，须重新登录
+	middlewares.BumpTokenEpoch()
+
+	OKWithMsg(c, "密码修改成功，请重新登录", nil)
 }
 
 // VerifyAdminPassword 门户入口管理员验证
@@ -92,6 +97,14 @@ func VerifyAdminPassword(c *gin.Context) {
 		return
 	}
 
+	// 防爆破：该接口无鉴权且暴露在公网，按 IP 限流（15 分钟内失败 10 次即锁定）
+	limitKey := "adminpwd:" + c.ClientIP()
+	if !utils.LoginAllowed(limitKey) {
+		remain := utils.LoginLockedRemainSeconds(limitKey)
+		FailLimitExceeded(c, fmt.Sprintf("尝试次数过多，请 %d 分钟后再试", (remain+59)/60))
+		return
+	}
+
 	var admin models.AdminUser
 	if err := config.DB.First(&admin).Error; err != nil {
 		FailNotFound(c, "未找到管理员账户")
@@ -100,9 +113,11 @@ func VerifyAdminPassword(c *gin.Context) {
 
 	// 密码使用 bcrypt 对比（已确认 erp_db.admin_users 全部为 bcrypt 哈希，删除明文兼容回退）
 	if err := bcrypt.CompareHashAndPassword([]byte(admin.Password), []byte(req.Password)); err != nil {
+		utils.RecordLoginFailure(limitKey)
 		FailUnauthorized(c, "密码错误")
 		return
 	}
+	utils.ResetLoginFailures(limitKey)
 
 	// 生成 JWT Token
 	token, err := middlewares.GenerateToken(admin.Username)

@@ -8,6 +8,7 @@
     "dev:stack": "bash scripts/dev.sh",
     "dev:stack:win": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1",
     "build": "vite build",
+    "check:frozen": "node scripts/check-frozen-files.cjs",
     "preview": "vite preview"
   },
   "dependencies": {

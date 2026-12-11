@@ -23,7 +23,7 @@ const date = value => value ? dayjs(value).format('YYYY-MM-DD') : '未填写'
       </div>
       <div class="pay-setting" v-if="type === 'employees'"><strong>{{ money(row.base_salary) }}</strong><small>底薪 · 提成 {{ (Number(row.commission_rate || 0) * 100).toFixed(2) }}%</small></div>
       <div class="pay-setting" v-else><strong>安装/送货</strong><small>按订单记录结算</small></div>
-      <div class="contact"><strong>{{ row.phone || '未填写电话' }}</strong><small v-if="type === 'employees'">收银 PIN：{{ row.pin_code || '未设置' }}</small></div>
+      <div class="contact"><strong>{{ row.phone || '未填写电话' }}</strong><small v-if="type === 'employees'">收银 PIN：{{ row.pin_set ? '已设置' : '未设置' }}</small></div>
       <div class="actions">
         <el-tag v-if="type === 'employees' && row.employment_status === 'offboarding'" size="small" type="warning">交接中</el-tag>
         <el-tag v-else-if="type === 'employees' && row.employment_status === 'departed'" size="small" type="info">已离职</el-tag>
