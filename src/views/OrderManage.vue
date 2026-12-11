@@ -100,6 +100,10 @@
         </div>
 
         <div class="md:hidden w-full space-y-3">
+          <!-- 移动端分类选择：下拉一次点选，替代左右滑动的胶囊 Tab（2026-12-11 用户反馈） -->
+          <el-select v-model="activeTab" class="w-full" size="large" @change="val => selectTab(val)">
+            <el-option v-for="tab in mobileFilterTabs" :key="tab.value" :label="tab.label" :value="tab.value" />
+          </el-select>
           <div class="flex gap-2">
             <el-input
               v-model="searchKeyword"
@@ -112,12 +116,12 @@
             </el-input>
             <el-button class="!rounded-xl" @click="filterDrawerVisible = true">筛选</el-button>
           </div>
-          <div class="text-xs text-slate-400">{{ activeMobileTabLabel }} · 共 {{ orders.length }} 单</div>
+          <div class="text-xs text-slate-400">{{ activeMobileTabLabel }} · 共 {{ serverTotal }} 单</div>
         </div>
       </div>
 
-      <!-- 快捷状态分类 Tab -->
-      <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+      <!-- 快捷状态分类 Tab（仅 PC；移动端用上方下拉选择器） -->
+      <div class="hidden md:flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
         <div 
           v-for="tab in currentFilterTabs" 
           :key="tab.value"
@@ -135,7 +139,7 @@
     <!-- Data Table Card -->
     <el-card shadow="never" class="!rounded-2xl border-slate-100 shadow-sm overflow-hidden" body-class="!p-0">
       <div class="hidden md:flex items-center justify-between px-5 py-3 border-b border-slate-100 bg-white">
-        <span class="text-sm font-bold text-slate-700">{{ activeMobileTabLabel }} <span class="font-normal text-slate-400">· {{ orders.length }} 单</span></span>
+        <span class="text-sm font-bold text-slate-700">{{ activeMobileTabLabel }} <span class="font-normal text-slate-400">· 共 {{ serverTotal }} 单</span></span>
         <span class="text-xs text-slate-400">{{ activeTab === 'archive' ? '已取消订单自动归档至此，可点击详情查看' : activeTab === 'deleted_employee_todo' ? '员工档案已删除，订单仍有收款、国补或履约事项待跟进' : '点击详情展开商品、账务与履约操作' }}</span>
       </div>
       <!-- PC View -->
@@ -469,10 +473,14 @@
           </div>
         </article>
         <el-empty v-if="!loading && orders.length === 0" :description="activeTab === 'archive' ? '暂无已归档订单' : activeTab === 'deleted_employee_todo' ? '暂无已删除员工待跟进订单' : '暂无订单'" />
+        <!-- 移动端加载更多：追加下一页，替代手机上难用的翻页器 -->
+        <div v-if="hasMoreOrders || loadingMore" class="py-3 text-center">
+          <el-button :loading="loadingMore" :disabled="loading" class="!rounded-xl w-2/3" @click="loadMoreOrders">{{ hasMoreOrders ? `加载更多（还有 ${serverTotal - orders.length} 单）` : '没有更多了' }}</el-button>
+        </div>
       </div>
 
-      <!-- 服务端分页（PC 表格与移动列表共用） -->
-      <div v-if="serverTotal > 0" class="flex justify-center py-3 border-t border-slate-100">
+      <!-- 服务端分页（PC 表格用；移动端走加载更多） -->
+      <div v-if="serverTotal > 0" class="hidden md:flex justify-center py-3 border-t border-slate-100">
         <el-pagination
           v-model:current-page="currentPage"
           v-model:page-size="pageSize"
@@ -994,15 +1002,15 @@ const filterTabs = [
 ]
 
 const mobileFilterTabs = [
-  { label: '本月', value: 'this_month' },
-  { label: '已归档', value: 'archive' },
-  { label: '已删除员工待跟进', value: 'deleted_employee_todo' },
+  { label: '全部订单', value: 'all' },
+  { label: '本月订单', value: 'this_month' },
   { label: '待处理', value: 'todo' },
-  { label: '待收款', value: 'pending_balance' },
+  { label: '待收尾款', value: 'pending_balance' },
   { label: '待送货', value: 'pending_delivery' },
   { label: '待安装', value: 'pending_install' },
-  { label: '国补', value: 'pending_subsidy' },
-  { label: '全部', value: 'all' },
+  { label: '待提交国补', value: 'pending_subsidy' },
+  { label: '已归档', value: 'archive' },
+  { label: '已删除员工待跟进', value: 'deleted_employee_todo' },
 ]
 
 const paymentStatusOptions = [
@@ -1129,15 +1137,18 @@ const fetchCategories = async () => {
   }
 }
 
-const fetchOrders = async () => {
+const fetchOrders = async (append = false) => {
   loading.value = true
+  if (append) loadingMore.value = true
   try {
     const params = buildOrderQueryParams()
 
     const res = await fetchOrdersApi(params)
     if (res.data.code === 200) {
-      // 服务端已按页签/筛选过滤并分页，前端不再二次过滤
-      orders.value = res.data.data || []
+      // 服务端已按页签/筛选过滤并分页，前端不再二次过滤；
+      // 移动端「加载更多」走 append 模式往列表尾部追加（2026-12-11 用户反馈）
+      const page = res.data.data || []
+      orders.value = append ? [...orders.value, ...page] : page
       serverTotal.value = Number(res.data.total) || orders.value.length
       allOrders.value = orders.value // 兼容单号直达/详情回退等按引用查找的场景
     }
@@ -1145,7 +1156,17 @@ const fetchOrders = async () => {
     ElMessage.error('获取订单列表失败')
   } finally {
     loading.value = false
+    loadingMore.value = false
   }
+}
+
+// 移动端「加载更多」：取下一页追加；到底后按钮自动隐藏
+const loadingMore = ref(false)
+const hasMoreOrders = computed(() => orders.value.length < serverTotal.value)
+const loadMoreOrders = () => {
+  if (loadingMore.value || loading.value || !hasMoreOrders.value) return
+  currentPage.value += 1
+  return fetchOrders(true)
 }
 
 // 筛选条件变化：回到第 1 页再查（模板里各下拉/页签/搜索统一走这里）
