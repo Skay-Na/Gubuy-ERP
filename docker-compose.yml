@@ -4,6 +4,12 @@ services:
     image: erpwonchon-app:latest
     container_name: gubuy-erp-app
     restart: unless-stopped
+    # 日志轮转：防软路由小容量盘被 json-file 日志写满（2026-12-11 运维加固）
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
     ports:
       - "${APP_PORT:-8080}:8080"
     environment:
@@ -36,6 +42,11 @@ services:
     image: mysql:8.0
     container_name: gubuy-erp-db
     restart: always
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
     environment:
       - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD must be set (see .env)}
       - MYSQL_DATABASE=${MYSQL_DATABASE:-erp_db}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -50,7 +51,29 @@ func InitDB() {
 
 	fmt.Println("Database connection successful")
 
-	// 自动迁移模型
+	// 连接池上限：软路由性能弱，不设上限时慢查询/高并发可能打满 MariaDB 连接数
+	// （MariaDB 默认 max_connections=151）。可用环境变量覆盖。
+	sqlDB, err := db.DB()
+	if err != nil {
+		log.Fatalf("Failed to get underlying sql.DB: %v", err)
+	}
+	maxOpen := getEnvInt("DB_MAX_OPEN_CONNS", 30)
+	maxIdle := getEnvInt("DB_MAX_IDLE_CONNS", 10)
+	if maxIdle > maxOpen {
+		maxIdle = maxOpen
+	}
+	sqlDB.SetMaxOpenConns(maxOpen)
+	sqlDB.SetMaxIdleConns(maxIdle)
+	sqlDB.SetConnMaxLifetime(time.Duration(getEnvInt("DB_CONN_MAX_LIFETIME_MIN", 5)) * time.Minute)
+
+	// 自动迁移模型（ERP_AUTO_MIGRATE=0 可跳过，用于已迁移完成的环境加速冷启动；
+	// 默认开启保持原有行为。跳过时同批的 support_cloud 数据修正一并跳过。）
+	if os.Getenv("ERP_AUTO_MIGRATE") == "0" {
+		fmt.Println("ERP_AUTO_MIGRATE=0, skipping schema auto migration")
+		DB = db
+		seedAccounts(db)
+		return
+	}
 	err = db.AutoMigrate(
 		&models.Account{},
 		&models.Employee{},
@@ -195,6 +218,16 @@ func seedAccounts(db *gorm.DB) {
 func getEnv(key, fallback string) string {
 	if value, ok := os.LookupEnv(key); ok {
 		return value
+	}
+	return fallback
+}
+
+func getEnvInt(key string, fallback int) int {
+	if value, ok := os.LookupEnv(key); ok {
+		if n, err := strconv.Atoi(strings.TrimSpace(value)); err == nil && n > 0 {
+			return n
+		}
+		log.Printf("Warning: invalid integer for %s=%q, using default %d", key, value, fallback)
 	}
 	return fallback
 }
