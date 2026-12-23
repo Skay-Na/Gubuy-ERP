@@ -669,6 +669,42 @@ func normalizeProductName(name string) string {
 	return b.String()
 }
 
+// digitFingerprint 名称中的数字段指纹（按出现顺序拼接），用于 similar 判定预筛。
+// 为什么：数字不同=型号规格不同（如「1.5匹」vs「2匹」），不是重复录入，编辑距离
+// 对这类仅数字差异的名称必然高相似，必须先排除。全角数字同样平移转半角后提取；
+// `3.` 这种点后无数字的段只取整数部分；指纹相等（含两边均无数字返回 ""）才放行。
+func digitFingerprint(name string) string {
+	var b strings.Builder
+	var seg strings.Builder
+	// 点结尾不吞：`3.` 只取整数部分（含 `1.5.` 这类连续点段取到 1.5）
+	flush := func() {
+		s := strings.TrimSuffix(seg.String(), ".")
+		if s != "" {
+			b.WriteString(s)
+		}
+		seg.Reset()
+	}
+	for _, r := range name {
+		if r == 0x3000 {
+			r = ' '
+		} else if r >= 0xFF01 && r <= 0xFF5E {
+			r -= 0xFEE0
+		}
+		if unicode.IsDigit(r) {
+			seg.WriteRune(r)
+			continue
+		}
+		// 点结尾不吞：`1.5` 连续取，`3.` 只保留已积累的 `3`
+		if r == '.' && seg.Len() > 0 {
+			seg.WriteRune(r)
+			continue
+		}
+		flush()
+	}
+	flush()
+	return b.String()
+}
+
 // levenshteinSimilarity 归一化名称的编辑距离相似度（0~1），用于 similar 组判定
 func levenshteinSimilarity(a, b string) float64 {
 	ra, rb := []rune(a), []rune(b)
@@ -729,7 +765,8 @@ type duplicateGroupDTO struct {
 
 // ScanDuplicateProducts 扫描重复商品（GET /api/admin/products/duplicates）
 // 分组规则：a) 同分类归一化同名=exact；b) 跨分类同名=cross_category；
-// c) 同分类 Levenshtein 相似度≥0.72=similar。组间用并查集传递合并
+// c) 同分类 Levenshtein 相似度≥0.72=similar，但先做数字指纹预筛：
+// 名称中的数字段不一致（如 1.5 vs 2）视为型号不同，不判相似；两边都无数字才放行。组间用并查集传递合并
 // （A~B exact、B~C similar 时 A/B/C 归为一组），组类型取组内最高优先级（exact>cross>similar）。
 // @Summary 扫描重复商品
 // @Tags Product
@@ -831,6 +868,10 @@ func ScanDuplicateProducts(c *gin.Context) {
 			for y := x + 1; y < len(members); y++ {
 				i, j := members[x], members[y]
 				if norms[i] == norms[j] || norms[i] == "" || norms[j] == "" {
+					continue
+				}
+				// 数字指纹预筛：数字段不同=型号规格不同，不是重复录入（都为空视为相同放行）
+				if fp, fj := digitFingerprint(products[i].Name), digitFingerprint(products[j].Name); fp != fj {
 					continue
 				}
 				if levenshteinSimilarity(norms[i], norms[j]) >= 0.72 {
