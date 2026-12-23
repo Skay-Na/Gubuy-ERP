@@ -92,6 +92,14 @@
               查看待修复商品
             </el-button>
           </div>
+
+          <div class="flex items-center justify-between p-6 bg-slate-50 rounded-2xl border border-slate-100 mt-4">
+            <div>
+              <p class="font-bold text-slate-800">商品重复筛查</p>
+              <p class="text-xs text-slate-500 mt-1">筛查重复录入的商品并安全合并，订单/库存/流水引用自动迁移并留审计</p>
+            </div>
+            <el-button type="primary" plain class="!rounded-xl font-bold shrink-0" @click="dedupVisible = true">开始筛查</el-button>
+          </div>
         </el-card>
 
         <el-card shadow="never" class="!rounded-[2rem] border-slate-200/60">
@@ -218,6 +226,8 @@
       <el-empty v-if="!historicalRepairLoading && orderBackedHistoricalRepairCandidates.length === 0" description="没有关联有效待核订单的商品或记录" :image-size="80" />
       <el-empty v-else-if="!historicalRepairLoading && filteredHistoricalRepairCandidates.length === 0" description="没有找到匹配的有效订单商品" :image-size="80" />
     </el-dialog>
+
+    <ProductDedupPanel v-model="dedupVisible" />
   </div>
 </template>
 
@@ -234,8 +244,10 @@ import {
   repairHistoricalCost
 } from '../api/system'
 import AIProviderSettings from '../components/settings/AIProviderSettings.vue'
+import ProductDedupPanel from '../components/system/ProductDedupPanel.vue'
 
 const showResetConfirm = ref(false)
+const dedupVisible = ref(false)
 const route = useRoute()
 const confirmText = ref('')
 const resetting = ref(false)

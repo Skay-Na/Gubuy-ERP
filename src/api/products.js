@@ -25,6 +25,12 @@ export const stocktakeProduct = (productId, data) => request.post(`/api/products
 // 重算商品成本
 export const recalculateProductCosts = () => request.post('/api/products/recalculate-costs')
 
+// 筛查重复商品（数据维护）
+export const fetchDuplicateProducts = () => request.get('/api/admin/products/duplicates')
+
+// 合并重复商品：{ master_id, merge_ids: [uint, ...] }
+export const mergeProducts = data => request.post('/api/admin/products/merge', data)
+
 // 查询分类列表
 export const fetchCategories = params => request.get('/api/categories', { params })
 

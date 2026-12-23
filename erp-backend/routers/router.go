@@ -179,6 +179,8 @@ func SetupRouter() *gin.Engine {
 			adminAuth.PUT("/products/:id", controllers.UpdateProduct)
 			adminAuth.DELETE("/products/:id", controllers.DeleteProduct)
 			adminAuth.POST("/products/recalculate-costs", controllers.RecalculateAllAvgCosts)
+			adminAuth.GET("/admin/products/duplicates", controllers.ScanDuplicateProducts)
+			adminAuth.POST("/admin/products/merge", controllers.MergeProducts)
 			adminAuth.POST("/inbounds", controllers.CreateInbound)
 			adminAuth.POST("/inbounds/cancel-by-log/:log_id", controllers.CancelInboundByLog)
 			adminAuth.POST("/inbounds/update-price/:log_id", controllers.UpdateInventoryLogPrice)

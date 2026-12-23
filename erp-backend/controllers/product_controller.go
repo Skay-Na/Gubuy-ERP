@@ -1,14 +1,19 @@
 package controllers
 
 import (
+	"encoding/json"
 	"erp-backend/config"
 	"erp-backend/models"
 	"erp-backend/utils"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
+	"sort"
 	"strconv"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -640,4 +645,463 @@ func ExportProducts(c *gin.Context) {
 	}
 
 	utils.ExportToExcel(c, "商品清单", headers, data)
+}
+
+// ==================== 商品重复筛查与合并（数据维护） ====================
+
+// normalizeProductName 名称归一化：全角转半角、转小写、剔除空白与常见标点（只保留字母和数字）。
+// 目的：「ＧＸ-50 Pro（升级版）」与「gx50pro 升级版」这类录入差异归一化后一致，才能对上重复。
+// 注意：空 key（纯标点名称）不参与分组，否则会把所有无意义名称错误并成一组。
+func normalizeProductName(name string) string {
+	var b strings.Builder
+	for _, r := range name {
+		// 全角区 U+FF01~U+FF5E 平移 0xFEE0 转半角；全角空格 U+3000 转普通空格
+		if r == 0x3000 {
+			r = ' '
+		} else if r >= 0xFF01 && r <= 0xFF5E {
+			r -= 0xFEE0
+		}
+		r = unicode.ToLower(r)
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// levenshteinSimilarity 归一化名称的编辑距离相似度（0~1），用于 similar 组判定
+func levenshteinSimilarity(a, b string) float64 {
+	ra, rb := []rune(a), []rune(b)
+	if len(ra) == 0 && len(rb) == 0 {
+		return 1
+	}
+	maxLen := len(ra)
+	if len(rb) > maxLen {
+		maxLen = len(rb)
+	}
+	// 长度差预筛：编辑距离至少为长度差，长度差占比超过阈值必然达不到 0.72，省掉 O(n²) DP
+	if float64(maxLen-len(ra))/float64(maxLen) > 0.28 || float64(maxLen-len(rb))/float64(maxLen) > 0.28 {
+		return 0
+	}
+	prev := make([]int, len(rb)+1)
+	curr := make([]int, len(rb)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(ra); i++ {
+		curr[0] = i
+		for j := 1; j <= len(rb); j++ {
+			cost := 1
+			if ra[i-1] == rb[j-1] {
+				cost = 0
+			}
+			curr[j] = min(prev[j]+1, curr[j-1]+1, prev[j-1]+cost)
+		}
+		prev, curr = curr, prev
+	}
+	return 1 - float64(prev[len(rb)])/float64(maxLen)
+}
+
+type duplicateProductDTO struct {
+	ID                uint       `json:"id"`
+	Name              string     `json:"name"`
+	Remark            *string    `json:"remark"`
+	CategoryID        uint       `json:"category_id"`
+	CategoryName      string     `json:"category_name"`
+	LatestCost        float64    `json:"latest_cost"`
+	AvgCost           float64    `json:"avg_cost"`
+	StoreStock        int        `json:"store_stock"`
+	SampleStock       int        `json:"sample_stock"`
+	CloudStock        int        `json:"cloud_stock"`
+	MainStock         int        `json:"main_stock"`
+	SpecialPrice      float64    `json:"special_price"`
+	SpecialPriceStart *time.Time `json:"special_price_start"`
+	SpecialPriceEnd   *time.Time `json:"special_price_end"`
+	OrderCount        int64      `json:"order_count"`
+	CreatedAt         time.Time  `json:"created_at"`
+}
+
+type duplicateGroupDTO struct {
+	GroupType    string                `json:"group_type"` // exact | cross_category | similar
+	CategoryName string                `json:"category_name"`
+	Products     []duplicateProductDTO `json:"products"`
+}
+
+// ScanDuplicateProducts 扫描重复商品（GET /api/admin/products/duplicates）
+// 分组规则：a) 同分类归一化同名=exact；b) 跨分类同名=cross_category；
+// c) 同分类 Levenshtein 相似度≥0.72=similar。组间用并查集传递合并
+// （A~B exact、B~C similar 时 A/B/C 归为一组），组类型取组内最高优先级（exact>cross>similar）。
+// @Summary 扫描重复商品
+// @Tags Product
+// @Success 200 {object} APIResponse
+// @Security ApiKeyAuth
+// @ID scan_api_admin_products_duplicates
+// @Router /api/admin/products/duplicates [get]
+func ScanDuplicateProducts(c *gin.Context) {
+	var products []models.Product
+	if err := config.DB.Preload("Category").Order("created_at ASC").Find(&products).Error; err != nil {
+		FailInternal(c, "查询商品失败："+err.Error())
+		return
+	}
+
+	// order_count：被未取消订单（OrderStatus 1-正常；2-已取消）引用的明细数
+	type productRefCount struct {
+		ProductID uint
+		RefCount  int64
+	}
+	var refs []productRefCount
+	if err := config.DB.Table("order_items").
+		Select("order_items.product_id AS product_id, COUNT(*) AS ref_count").
+		Joins("JOIN orders ON orders.id = order_items.order_id AND orders.order_status <> 2 AND orders.deleted_at IS NULL").
+		Group("order_items.product_id").Scan(&refs).Error; err != nil {
+		FailInternal(c, "统计订单引用失败："+err.Error())
+		return
+	}
+	refCounts := make(map[uint]int64, len(refs))
+	for _, r := range refs {
+		refCounts[r.ProductID] = r.RefCount
+	}
+
+	categoryName := func(p models.Product) string {
+		if p.Category != nil {
+			return p.Category.Name
+		}
+		return fmt.Sprintf("分类#%d", p.CategoryID)
+	}
+
+	n := len(products)
+	parent := make([]int, n)
+	for i := range parent {
+		parent[i] = i
+	}
+	var find func(int) int
+	find = func(x int) int {
+		for parent[x] != x {
+			parent[x] = parent[parent[x]]
+			x = parent[x]
+		}
+		return x
+	}
+	union := func(a, b int) {
+		ra, rb := find(a), find(b)
+		if ra != rb {
+			parent[ra] = rb
+		}
+	}
+	// 组类型优先级：3=exact > 2=cross_category > 1=similar
+	pairScore := make([]int, n)
+	raise := func(i, j, s int) {
+		if s > pairScore[i] {
+			pairScore[i] = s
+		}
+		if s > pairScore[j] {
+			pairScore[j] = s
+		}
+	}
+
+	norms := make([]string, n)
+	normGroups := map[string][]int{}
+	for i, p := range products {
+		norms[i] = normalizeProductName(p.Name)
+		if norms[i] != "" {
+			normGroups[norms[i]] = append(normGroups[norms[i]], i)
+		}
+	}
+	// 规则 a/b：归一化名称一致（同分类 exact、跨分类 cross_category）
+	for _, members := range normGroups {
+		for x := 0; x < len(members); x++ {
+			for y := x + 1; y < len(members); y++ {
+				i, j := members[x], members[y]
+				union(i, j)
+				if products[i].CategoryID == products[j].CategoryID {
+					raise(i, j, 3)
+				} else {
+					raise(i, j, 2)
+				}
+			}
+		}
+	}
+	// 规则 c：同分类且名称不同但相似度≥0.72（同名对已在上面处理，跳过）
+	catGroups := map[uint][]int{}
+	for i, p := range products {
+		catGroups[p.CategoryID] = append(catGroups[p.CategoryID], i)
+	}
+	for _, members := range catGroups {
+		for x := 0; x < len(members); x++ {
+			for y := x + 1; y < len(members); y++ {
+				i, j := members[x], members[y]
+				if norms[i] == norms[j] || norms[i] == "" || norms[j] == "" {
+					continue
+				}
+				if levenshteinSimilarity(norms[i], norms[j]) >= 0.72 {
+					union(i, j)
+					raise(i, j, 1)
+				}
+			}
+		}
+	}
+
+	groupsByRoot := map[int][]int{}
+	for i := range products {
+		root := find(i)
+		groupsByRoot[root] = append(groupsByRoot[root], i)
+	}
+	// 组间排序：exact 优先，其次跨分类、疑似相似
+	scoreOrder := map[string]int{"exact": 0, "cross_category": 1, "similar": 2}
+	var groups []duplicateGroupDTO
+	total := 0
+	for _, members := range groupsByRoot {
+		if len(members) < 2 {
+			continue
+		}
+		// members 按 created_at ASC 的下标序追加，天然满足组内建档时间升序
+		maxScore := 0
+		for _, i := range members {
+			if pairScore[i] > maxScore {
+				maxScore = pairScore[i]
+			}
+		}
+		groupType := "similar"
+		if maxScore == 3 {
+			groupType = "exact"
+		} else if maxScore == 2 {
+			groupType = "cross_category"
+		}
+		g := duplicateGroupDTO{GroupType: groupType, CategoryName: categoryName(products[members[0]])}
+		sameCat := true
+		for _, i := range members {
+			p := products[i]
+			if p.CategoryID != products[members[0]].CategoryID {
+				sameCat = false
+			}
+			g.Products = append(g.Products, duplicateProductDTO{
+				ID:                p.ID,
+				Name:              p.Name,
+				Remark:            p.Remark,
+				CategoryID:        p.CategoryID,
+				CategoryName:      categoryName(p),
+				LatestCost:        p.LatestCost,
+				AvgCost:           p.AvgCost,
+				StoreStock:        p.StoreStock,
+				SampleStock:       p.SampleStock,
+				CloudStock:        p.CloudStock,
+				MainStock:         p.MainStock,
+				SpecialPrice:      p.SpecialPrice,
+				SpecialPriceStart: p.SpecialPriceStart,
+				SpecialPriceEnd:   p.SpecialPriceEnd,
+				OrderCount:        refCounts[p.ID],
+				CreatedAt:         p.CreatedAt,
+			})
+		}
+		if !sameCat {
+			g.CategoryName = "跨分类"
+		}
+		groups = append(groups, g)
+		total += len(members)
+	}
+	sort.Slice(groups, func(a, b int) bool {
+		if scoreOrder[groups[a].GroupType] != scoreOrder[groups[b].GroupType] {
+			return scoreOrder[groups[a].GroupType] < scoreOrder[groups[b].GroupType]
+		}
+		return groups[a].Products[0].ID < groups[b].Products[0].ID
+	})
+	OK(c, gin.H{"groups": groups, "total_dup_products": total})
+}
+
+// 合并时需要迁移 product_id 引用的全部业务表。
+// supplier_payables 是历史遗留表（无 Go 模型），也持有 product_id 引用，一并迁移。
+// 全部无软删字段，但统一用 Table("表名") 直写，绕开 GORM 模型 scope，
+// 避免任何隐式 deleted_at 条件漏迁移已删记录。
+var productRefTables = []string{
+	"order_items", "inbound_records", "pending_inbounds", "pending_stocktakes",
+	"stocktake_batch_items", "stocktake_records", "inventory_logs",
+	"historical_cost_repairs", "agent_signals", "agent_replenishment_drafts",
+	"engineering_project_items", "engineering_shipments", "supplier_payables",
+}
+
+type mergeProductsRequest struct {
+	MasterID uint   `json:"master_id" binding:"required"`
+	MergeIDs []uint `json:"merge_ids" binding:"required"`
+}
+
+// errProductMissing 校验类失败（目标不存在/已停用），用哨兵错误区分 4xx 与 5xx
+var errProductMissing = fmt.Errorf("部分商品不存在或已停用")
+
+// MergeProducts 合并重复商品（POST /api/admin/products/merge）
+// 单事务内完成：行锁 → 引用迁移 → 库存相加 → 被并商品软删 → 审计落库，任何一步失败整体回滚。
+// @Summary 合并重复商品
+// @Tags Product
+// @Accept json
+// @Success 200 {object} APIResponse
+// @Security ApiKeyAuth
+// @ID merge_api_admin_products_merge
+// @Router /api/admin/products/merge [post]
+func MergeProducts(c *gin.Context) {
+	var req mergeProductsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		FailBadRequest(c, "参数错误："+err.Error())
+		return
+	}
+	if len(req.MergeIDs) < 1 || len(req.MergeIDs) > 5 {
+		FailBadRequest(c, "merge_ids 数量须为 1~5 个")
+		return
+	}
+	// 校验无重复 ID、不含 master
+	seen := map[uint]bool{req.MasterID: true}
+	for _, id := range req.MergeIDs {
+		if id == req.MasterID {
+			FailBadRequest(c, "merge_ids 不能包含主商品")
+			return
+		}
+		if seen[id] {
+			FailBadRequest(c, "merge_ids 存在重复商品")
+			return
+		}
+		seen[id] = true
+	}
+
+	username := c.GetString("username")
+	var master models.Product
+	migratedCounts := map[string]int64{}
+	var auditChanges string
+	crossCategory := false
+
+	// supplier_payables 不在 AutoMigrate 列表，历史遗留表：新部署环境可能不存在，
+	// 直接 UPDATE 会报错导致合并永久 500。事务前探测，不存在则跳过迁移并如实标注 -1。
+	var supplierPayablesCount int64
+	if err := config.DB.Raw(
+		"SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'supplier_payables'",
+	).Scan(&supplierPayablesCount).Error; err != nil {
+		FailInternal(c, "探测 supplier_payables 表失败："+err.Error())
+		return
+	}
+	supplierPayablesExists := supplierPayablesCount > 0
+
+	err := config.DB.Transaction(func(tx *gorm.DB) error {
+		// 行锁：先锁 master 与被并商品，防止并发开单/入库在库存相加期间写同一批行
+		allIDs := append([]uint{req.MasterID}, req.MergeIDs...)
+		var locked []models.Product
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id IN ?", allIDs).Find(&locked).Error; err != nil {
+			return err
+		}
+		// Find 自带软删过滤：数量对不上即存在已停用/不存在的商品
+		if len(locked) != len(allIDs) {
+			return errProductMissing
+		}
+		byID := make(map[uint]models.Product, len(locked))
+		for _, p := range locked {
+			byID[p.ID] = p
+		}
+		master = byID[req.MasterID]
+		for _, mid := range req.MergeIDs {
+			if byID[mid].CategoryID != master.CategoryID {
+				crossCategory = true
+			}
+		}
+
+		// 1. 引用迁移：逐表逐商品 UPDATE 并记录 RowsAffected，供审计与响应使用
+		perProduct := make(map[uint]map[string]int64, len(req.MergeIDs))
+		for _, mid := range req.MergeIDs {
+			perProduct[mid] = make(map[string]int64, len(productRefTables))
+			for _, t := range productRefTables {
+				if t == "supplier_payables" && !supplierPayablesExists {
+					// 表不存在：跳过迁移，-1 表示无此表（非 0 行迁移）
+					perProduct[mid][t] = -1
+					continue
+				}
+				res := tx.Table(t).Where("product_id = ?", mid).Update("product_id", req.MasterID)
+				if res.Error != nil {
+					return res.Error
+				}
+				perProduct[mid][t] = res.RowsAffected
+				migratedCounts[t] += res.RowsAffected
+			}
+		}
+		// 表不存在时响应也如实标注 -1（只记一次，不做逐商品累加）
+		if !supplierPayablesExists {
+			migratedCounts["supplier_payables"] = -1
+		}
+
+		// 2. 库存合并：master 四项库存加上各被并商品对应值
+		for _, mid := range req.MergeIDs {
+			p := byID[mid]
+			master.StoreStock += p.StoreStock
+			master.SampleStock += p.SampleStock
+			master.CloudStock += p.CloudStock
+			master.MainStock += p.MainStock
+		}
+		if err := tx.Model(&models.Product{}).Where("id = ?", req.MasterID).Updates(map[string]interface{}{
+			"store_stock":  master.StoreStock,
+			"sample_stock": master.SampleStock,
+			"cloud_stock":  master.CloudStock,
+			"main_stock":   master.MainStock,
+		}).Error; err != nil {
+			return err
+		}
+
+		// 3. 被并商品软删（保留历史可追溯，不物理删除）
+		if err := tx.Delete(&models.Product{}, req.MergeIDs).Error; err != nil {
+			return err
+		}
+
+		// 4. 审计：写 Changes JSON 供追溯。
+		// 迁移行数全量落库（tables 含全部 13 张表，-1 表示该环境无此表），
+		// 避免 HTTP 响应与审计记录口径不一致。
+		merged := make([]gin.H, 0, len(req.MergeIDs))
+		for _, mid := range req.MergeIDs {
+			p := byID[mid]
+			merged = append(merged, gin.H{
+				"id":     mid,
+				"name":   p.Name,
+				"tables": perProduct[mid],
+				"stock_migrated": gin.H{
+					"store":  p.StoreStock,
+					"sample": p.SampleStock,
+					"cloud":  p.CloudStock,
+					"main":   p.MainStock,
+				},
+			})
+		}
+		changes, err := json.Marshal(gin.H{
+			"master_id":   req.MasterID,
+			"master_name": master.Name,
+			"merged":      merged,
+			"migrated_at": time.Now().Format(time.RFC3339),
+		})
+		if err != nil {
+			return err
+		}
+		auditChanges = string(changes)
+		return tx.Create(&models.OperationHistory{
+			Username: username,
+			Title:    "商品合并",
+			Method:   "POST",
+			Path:     "/api/admin/products/merge",
+			Changes:  auditChanges,
+		}).Error
+	})
+	if err != nil {
+		// 校验类失败（商品不存在/已停用）属 4xx 语义，其余为服务端错误
+		if errors.Is(err, errProductMissing) {
+			FailBadRequest(c, "合并失败："+err.Error())
+			return
+		}
+		FailInternal(c, "合并失败："+err.Error())
+		return
+	}
+
+	OK(c, gin.H{
+		"master": gin.H{
+			"id":           master.ID,
+			"name":         master.Name,
+			"store_stock":  master.StoreStock,
+			"sample_stock": master.SampleStock,
+			"cloud_stock":  master.CloudStock,
+			"main_stock":   master.MainStock,
+		},
+		"migrated_counts": migratedCounts,
+		"merged_ids":      req.MergeIDs,
+		// 分类不同时允许合并，但必须如实记录，供前端提示管理员
+		"cross_category_merged": crossCategory,
+	})
 }
