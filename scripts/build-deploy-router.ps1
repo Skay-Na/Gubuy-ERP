@@ -60,6 +60,8 @@
 param(
   [string]$RouterLanIp,
   [string]$RouterTailscaleIp,
+  [string]$RouterFrpHost,
+  [string]$RouterFrpPort,
   [string]$RouterUser,
   [string]$RouterPass,
   [string]$TarPath,
@@ -125,6 +127,8 @@ function Set-ConfFromEnv { param([string]$VarName, [string]$EnvName, [string]$De
 }
 Set-ConfFromEnv "RouterLanIp"             "ROUTER_LAN_IP"             "192.168.5.22"
 Set-ConfFromEnv "RouterTailscaleIp"       "ROUTER_TAILSCALE_IP"       "100.83.204.35"
+Set-ConfFromEnv "RouterFrpHost"           "ROUTER_FRP_HOST"           "frp-bar.com"
+Set-ConfFromEnv "RouterFrpPort"           "ROUTER_FRP_PORT"           "43757"
 Set-ConfFromEnv "RouterUser"              "ROUTER_USER"               "root"
 Set-ConfFromEnv "TarPath"                 "TAR_PATH"                  ""
 Set-ConfFromEnv "LocalBackupDir"          "LOCAL_BACKUP_DIR"          (Join-Path $env:USERPROFILE "Desktop")
@@ -134,7 +138,10 @@ Set-ConfFromEnv "PruneDockerCache"        "PRUNE_DOCKER_CACHE"        "1"
 Set-ConfFromEnv "RemotePruneDockerImages" "REMOTE_PRUNE_DOCKER_IMAGES" "0"
 Set-ConfFromEnv "BuildCacheMaxAge"        "BUILD_CACHE_MAX_AGE"       "168h"
 Set-ConfFromEnv "SshConnectTimeout"       "SSH_CONNECT_TIMEOUT"       "3"
-Set-ConfFromEnv "SshMode"                 "SSH_MODE"                  "Auto"
+# 软路由 2026-12-23 起 sshd 禁用密码登录（仅公钥），plink -pw 全部失效；
+# 默认改走 OpenSSH 免密（C:\Users\Administrator\.ssh\id_ed25519 已部署公钥）。
+# 如需 PuTTY 模式显式 -SshMode Putty（需先在软路由恢复密码登录）
+Set-ConfFromEnv "SshMode"                 "SSH_MODE"                  "OpenSsh"
 # 宿主机 npm/go 编译检查默认跳过（Docker 构建会做同样编译）；
 # SKIP_HOST_BUILD=0 或 -HostBuild 可恢复旧行为
 $envSkipHostBuild = [Environment]::GetEnvironmentVariable("SKIP_HOST_BUILD")
@@ -162,6 +169,7 @@ $script:PscpExe    = $null
 $script:SshExe     = $null
 $script:ScpExe     = $null
 $script:RouterIp   = $null
+$script:SshPort    = 22
 $script:RouterPassPlain = $null
 $script:HostKeys   = @()
 
@@ -250,10 +258,10 @@ $env:LOCAL_TAR_FILE = $TarPath
 # ---------- 端口探测（替代 nc -z -G） ----------
 # 不能只看 TcpClient.Connected：在某些网络（代理 / Tailscale / Winsock LSP）下
 # 对不可达地址也会立刻“连上”。真正可信的判据是读到 SSH 版本横幅 "SSH-2.0-…"。
-function Test-SshPort { param([string]$Ip, [int]$TimeoutSec)
+function Test-SshPort { param([string]$Ip, [int]$Port, [int]$TimeoutSec)
   $client = New-Object System.Net.Sockets.TcpClient
   try {
-    $async = $client.BeginConnect($Ip, 22, $null, $null)
+    $async = $client.BeginConnect($Ip, $Port, $null, $null)
     if (-not $async.AsyncWaitHandle.WaitOne($TimeoutSec * 1000)) { return $false }
     $client.EndConnect($async) | Out-Null
     if (-not $client.Connected) { return $false }
@@ -269,17 +277,21 @@ function Test-SshPort { param([string]$Ip, [int]$TimeoutSec)
   }
 }
 function Select-RouterHost {
+  # 回退链：局域网(:22) → SakuraFrp 公网隧道(ROUTER_FRP_PORT)。
+  # Tailscale 已于 2026-12 卸载，不再探测；公网链路延迟高，探测超时放宽到 10s。
   Write-Info "尝试软路由局域网地址 $RouterLanIp…"
-  if (Test-SshPort $RouterLanIp ([int]$SshConnectTimeout)) {
+  if (Test-SshPort $RouterLanIp 22 ([int]$SshConnectTimeout)) {
+    $script:SshPort = 22
     Write-Info "使用局域网地址：$RouterLanIp"
     return $RouterLanIp
   }
-  Write-Info "局域网 SSH 不可达，尝试 Tailscale 地址 $RouterTailscaleIp…"
-  if (Test-SshPort $RouterTailscaleIp ([int]$SshConnectTimeout)) {
-    Write-Info "使用 Tailscale 地址：$RouterTailscaleIp"
-    return $RouterTailscaleIp
+  Write-Info "局域网 SSH 不可达，尝试 SakuraFrp 公网隧道 ${RouterFrpHost}:${RouterFrpPort}…"
+  if (Test-SshPort $RouterFrpHost ([int]$RouterFrpPort) 10) {
+    $script:SshPort = [int]$RouterFrpPort
+    Write-Info "使用 SakuraFrp 公网隧道：${RouterFrpHost}:${RouterFrpPort}（免费版限速 10Mbit/s，传输较慢属正常）"
+    return $RouterFrpHost
   }
-  Write-Fail "局域网地址 $RouterLanIp 与 Tailscale 地址 $RouterTailscaleIp 的 SSH 均不可达。"
+  Write-Fail "局域网地址 $RouterLanIp 与公网隧道 ${RouterFrpHost}:${RouterFrpPort} 的 SSH 均不可达。"
 }
 
 # ---------- 密码：DPAPI 加密存档（替代 macOS 钥匙串） ----------
@@ -386,7 +398,7 @@ function Initialize-HostKeys {
     return
   }
   foreach ($keyscan in $candidates) {
-    $lines = & $keyscan -p 22 -T ([int]$SshConnectTimeout + 5) -t rsa,ed25519,ecdsa $script:RouterIp 2>$null
+    $lines = & $keyscan -p $script:SshPort -T ([int]$SshConnectTimeout + 5) -t rsa,ed25519,ecdsa $script:RouterIp 2>$null
     foreach ($line in $lines) {
       if ("$line" -match '^\s*#') { continue }
       $fields = -split "$line"
@@ -412,7 +424,7 @@ function Invoke-PuttyHostKeyWarmup {
   $argsList = New-Object System.Collections.Generic.List[string]
   $argsList.Add("-ssh")
   $argsList.Add("-P")
-  $argsList.Add("22")
+  $argsList.Add("$($script:SshPort)")
   if ($script:UsePwFile) { $argsList.Add("-pwfile"); $argsList.Add($script:PwFilePath) }
   else { $argsList.Add("-pw"); $argsList.Add($script:RouterPassPlain) }
   $argsList.Add("$RouterUser@$($script:RouterIp)")
@@ -429,7 +441,7 @@ function Invoke-Putty {
   $argsList.Add("-batch")
   if (-not $NoSshFlag) { $argsList.Add("-ssh") }
   $argsList.Add("-P")
-  $argsList.Add("22")
+  $argsList.Add("$($script:SshPort)")
   foreach ($fp in $script:HostKeys) { $argsList.Add("-hostkey"); $argsList.Add($fp) }
   if ($script:UsePwFile) {
     $argsList.Add("-pwfile")
@@ -450,7 +462,7 @@ function Invoke-Putty {
 function Invoke-OpenSshCopy {
   param([string]$Source, [string]$Destination)
   # 输出走宿主控制台，避免混入返回值（同 Invoke-Putty 的说明）
-  & $script:ScpExe -o "ConnectTimeout=$SshConnectTimeout" -o StrictHostKeyChecking=accept-new $Source $Destination | Out-Host
+  & $script:ScpExe -P $script:SshPort -o "ConnectTimeout=$SshConnectTimeout" -o StrictHostKeyChecking=accept-new $Source $Destination | Out-Host
   return $LASTEXITCODE
 }
 
@@ -471,10 +483,10 @@ function Invoke-OpenSshCopy {
     return (Invoke-Putty -Exe $script:PlinkExe -Tail @("$RouterUser@$($script:RouterIp)", $wrapped) -Capture:$Capture)
   }
   if ($Capture) {
-    return (& $script:SshExe -o "ConnectTimeout=$SshConnectTimeout" -o StrictHostKeyChecking=accept-new "$RouterUser@$($script:RouterIp)" $wrapped 2>$null)
+    return (& $script:SshExe -p $script:SshPort -o "ConnectTimeout=$SshConnectTimeout" -o StrictHostKeyChecking=accept-new "$RouterUser@$($script:RouterIp)" $wrapped 2>$null)
   }
   # 输出走宿主控制台，避免混入返回值（同 Invoke-Putty 的说明）
-  & $script:SshExe -o "ConnectTimeout=$SshConnectTimeout" -o StrictHostKeyChecking=accept-new "$RouterUser@$($script:RouterIp)" $wrapped | Out-Host
+  & $script:SshExe -p $script:SshPort -o "ConnectTimeout=$SshConnectTimeout" -o StrictHostKeyChecking=accept-new "$RouterUser@$($script:RouterIp)" $wrapped | Out-Host
   return $LASTEXITCODE
 }
 
@@ -643,7 +655,7 @@ echo "VERSION_RESP=$resp"
     if ("$line" -match '^VERSION_RESP=(.+)$') { $resp = $Matches[1].Trim() }
   }
   if (-not $resp) {
-    Write-WarnMsg "约 24 秒内未探到版本接口（容器可能仍在启动），请稍后人工核对 http://$($script:RouterIp):8080/api/version。"
+    Write-WarnMsg "约 24 秒内未探到版本接口（容器可能仍在启动），请稍后人工核对 http://$RouterLanIp:8080/api/version（公网隧道模式下请走 ERP 网页入口查看）。"
     return
   }
   try {
@@ -854,8 +866,8 @@ try {
 
   Write-Step "1/6 部署前检查：确认软路由 SSH 可达"
   $script:RouterIp = Select-RouterHost
-  $connType = if ($script:RouterIp -eq $RouterLanIp) { "局域网" } else { "Tailscale" }
-  Write-Info "部署目标：$($script:RouterIp)（$connType）"
+  $connType = if ($script:RouterIp -eq $RouterLanIp) { "局域网" } else { "SakuraFrp 公网隧道" }
+  Write-Info "部署目标：$($script:RouterIp):$($script:SshPort)（$connType）"
 
   $script:RouterPassPlain = Get-RouterPassword
   if ($script:PlinkExe -and [string]::IsNullOrEmpty($script:RouterPassPlain)) { Write-Fail "软路由 SSH 密码为空。" }
