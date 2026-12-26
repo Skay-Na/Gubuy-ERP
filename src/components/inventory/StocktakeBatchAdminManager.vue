@@ -127,7 +127,7 @@ const deleteBatch = async (batch) => {
         <template #default="{ row }">
           <div class="flex justify-center gap-1">
             <el-button
-              v-if="row.status === 'in_progress'"
+              v-if="row.status === 'in_progress' && !row.batch_no.startsWith('MONTH-END-')"
               link
               type="warning"
               :loading="actionBatchId === row.id"
@@ -137,7 +137,7 @@ const deleteBatch = async (batch) => {
               link
               type="danger"
               :loading="actionBatchId === row.id"
-              :disabled="row.status === 'completed'"
+              :disabled="row.status === 'completed' || row.batch_no.startsWith('MONTH-END-')"
               @click="deleteBatch(row)"
             >
               <el-icon><Delete /></el-icon>删除

@@ -233,7 +233,7 @@ func ListMyStocktakeBatches(c *gin.Context) {
 		return
 	}
 	batches := []models.StocktakeBatch{}
-	if err := config.DB.Where("operator_id = ?", employee.ID).
+	if err := config.DB.Where("operator_id = ? OR co_operator_id = ?", employee.ID, employee.ID).
 		Order("created_at desc, id desc").Limit(100).Find(&batches).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "获取盘库单列表失败"})
 		return
@@ -553,6 +553,22 @@ func UpdateStocktakeBatchItems(c *gin.Context) {
 			if row.Status != "uncounted" {
 				return errStocktakeBatchItemNotEditable
 			}
+			if isMonthEnd(current) {
+				if row.CounterID != nil && *row.CounterID != batch.ViewerID {
+					return errStocktakeBatchItemNotEditable
+				}
+				if input.ActualStock == nil {
+					row.CounterID = nil
+					row.CounterName = ""
+				} else {
+					var actor models.Employee
+					if err := tx.Select("id", "name").First(&actor, batch.ViewerID).Error; err != nil {
+						return err
+					}
+					row.CounterID = &actor.ID
+					row.CounterName = actor.Name
+				}
+			}
 			row.ActualStock = input.ActualStock
 			row.Remark = strings.TrimSpace(input.Remark)
 			if row.ActualStock == nil {
@@ -578,7 +594,7 @@ func UpdateStocktakeBatchItems(c *gin.Context) {
 			return
 		}
 		if errors.Is(err, errStocktakeBatchItemNotEditable) {
-			c.JSON(http.StatusBadRequest, gin.H{"code": 400, "msg": "该商品已提交或需要先刷新后重新盘点"})
+			c.JSON(http.StatusBadRequest, gin.H{"code": 400, "msg": "商品已提交、已由同事录入或需要复盘，请刷新"})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "保存盘点数量失败"})
@@ -607,8 +623,11 @@ func SubmitStocktakeBatch(c *gin.Context) {
 		return
 	}
 	items := []models.StocktakeBatchItem{}
-	if err := config.DB.Where("batch_id = ? AND actual_stock IS NOT NULL AND status = ?", batch.ID, "uncounted").
-		Order("id asc").Find(&items).Error; err != nil {
+	query := config.DB.Where("batch_id = ? AND actual_stock IS NOT NULL AND status = ?", batch.ID, "uncounted")
+	if isMonthEnd(batch) {
+		query = query.Where("counter_id=?", batch.ViewerID)
+	}
+	if err := query.Order("id asc").Find(&items).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "读取盘点结果失败"})
 		return
 	}
@@ -663,6 +682,12 @@ func submitStocktakeBatchItem(batch models.StocktakeBatch, itemID uint) stocktak
 		result.Message = "该商品尚未录入实盘数量"
 		return result
 	}
+	if isMonthEnd(currentBatch) && batch.ViewerID != 0 && (item.CounterID == nil || *item.CounterID != batch.ViewerID) {
+		tx.Rollback()
+		result.Status = "error"
+		result.Message = "仅可提交本人清点的商品"
+		return result
+	}
 	result.ProductName = item.ProductName
 	if item.Status != "uncounted" {
 		tx.Rollback()
@@ -713,7 +738,7 @@ func submitStocktakeBatchItem(batch models.StocktakeBatch, itemID uint) stocktak
 	if batch.WarehouseType == 2 {
 		currentStock = product.StoreStock
 	}
-	changed, err := countSnapshotChanged(tx, item)
+	changed, err := countSnapshotChanged(tx, item, batch.WarehouseType)
 	if err != nil {
 		tx.Rollback()
 		result.Status = "error"
@@ -869,9 +894,11 @@ func RefreshStocktakeBatchItem(c *gin.Context) {
 	item.Remark = ""
 	item.Difference = 0
 	item.PendingStocktakeID = nil
+	item.CounterID = nil
+	item.CounterName = ""
 	item.Status = "uncounted"
 	if isMonthEnd(batch) {
-		if err := captureCountSnapshot(tx, &item); err != nil {
+		if err := captureCountSnapshot(tx, &item, batch.WarehouseType); err != nil {
 			tx.Rollback()
 			c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "刷新库存快照失败"})
 			return
@@ -895,7 +922,7 @@ func ownedStocktakeBatch(c *gin.Context, withItems bool) (models.StocktakeBatch,
 		return models.StocktakeBatch{}, false
 	}
 	var batch models.StocktakeBatch
-	query := config.DB.Where("operator_id = ?", employee.ID)
+	query := config.DB.Where("operator_id = ? OR co_operator_id = ?", employee.ID, employee.ID)
 	if withItems {
 		query = query.Preload("Items", func(db *gorm.DB) *gorm.DB {
 			return db.Order("id asc")
@@ -905,6 +932,7 @@ func ownedStocktakeBatch(c *gin.Context, withItems bool) (models.StocktakeBatch,
 		c.JSON(http.StatusNotFound, gin.H{"code": 404, "msg": "盘库单不存在"})
 		return models.StocktakeBatch{}, false
 	}
+	batch.ViewerID = employee.ID
 	if isMonthEnd(batch) {
 		for i := range batch.Items {
 			if batch.Items[i].Status != "approved" {

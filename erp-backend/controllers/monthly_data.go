@@ -323,8 +323,11 @@ func (d *monthData) inventory(tx *gorm.DB, start, end time.Time, products []mode
 		return err
 	}
 	for _, b := range batches {
-		if b.OperatorID != nil && b.Status != "terminated" {
-			id := *b.OperatorID
+		for _, operator := range []*uint{b.OperatorID, b.CoOperatorID} {
+			if operator == nil || b.Status == "terminated" {
+				continue
+			}
+			id := *operator
 			pair := progress[id]
 			pair[1]++
 			if b.Status == "completed" {
@@ -348,7 +351,11 @@ func (d *monthData) inventory(tx *gorm.DB, start, end time.Time, products []mode
 			if it.ActualStock != nil {
 				diff = *it.ActualStock - it.ExpectedStock
 			}
-			checks.add(b.BatchNo, it.ProductID, b.OperatorName, diff, state, b.CreatedAt.Format(time.DateOnly))
+			operator := it.CounterName
+			if operator == "" {
+				operator = b.OperatorName
+			}
+			checks.add(b.BatchNo, it.ProductID, operator, diff, state, b.CreatedAt.Format(time.DateOnly))
 		}
 	}
 	var records []models.StocktakeRecord

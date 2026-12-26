@@ -46,13 +46,24 @@ func monthEndStocktake(db *gorm.DB, now time.Time, assignee string) error {
 	defer release()
 	prefix := monthEndPrefix + now.Format("2006-01") + "-"
 	return db.Transaction(func(tx *gorm.DB) error {
-		var employee models.Employee
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("emp_no = ? AND is_outsourced = ? AND employment_status = ?", assignee, false, "active").First(&employee).Error; err != nil {
-			return err
+		var employees []models.Employee
+		seen := map[string]bool{}
+		for _, no := range strings.Split(assignee, ",") {
+			no = strings.TrimSpace(no)
+			if no == "" || seen[no] || len(employees) >= 2 {
+				return errors.New("月末盘点负责人配置错误")
+			}
+			seen[no] = true
+			var employee models.Employee
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("emp_no = ? AND is_outsourced = ? AND employment_status = ?", no, false, "active").First(&employee).Error; err != nil {
+				return err
+			}
+			if !employee.CanUseEmployeeAccess(now) || employee.EmpNo == "BOSS001" || employee.PinCode == "" {
+				return errors.New("月末盘点负责人不可用")
+			}
+			employees = append(employees, employee)
 		}
-		if !employee.CanUseEmployeeAccess(now) || employee.EmpNo == "BOSS001" || employee.PinCode == "" {
-			return errors.New("月末盘点负责人不可用")
-		}
+		employee := employees[0]
 		var count int64
 		if err := tx.Model(&models.StocktakeBatch{}).Where("batch_no IN ?", []string{prefix + "2", prefix + "3"}).Count(&count).Error; err != nil {
 			return err
@@ -80,6 +91,10 @@ func monthEndStocktake(db *gorm.DB, now time.Time, assignee string) error {
 			batch := models.StocktakeBatch{BatchNo: fmt.Sprintf("%s%d", prefix, warehouse), WarehouseType: warehouse,
 				ScopeLabel: now.Format("2006-01") + " 月末盲盘 · 全部商品", OperatorID: &employee.ID, OperatorName: employee.Name,
 				StocktakeType: 1, Status: "in_progress"}
+			if len(employees) == 2 {
+				batch.CoOperatorID = &employees[1].ID
+				batch.OperatorName += "、" + employees[1].Name
+			}
 			if err := tx.Create(&batch).Error; err != nil {
 				return err
 			}
@@ -92,7 +107,7 @@ func monthEndStocktake(db *gorm.DB, now time.Time, assignee string) error {
 				if warehouse == 3 {
 					item.ExpectedStock = p.CloudStock
 				}
-				if err := captureCountSnapshot(tx, &item); err != nil {
+				if err := captureCountSnapshot(tx, &item, warehouse); err != nil {
 					return err
 				}
 				items = append(items, item)
@@ -105,25 +120,25 @@ func monthEndStocktake(db *gorm.DB, now time.Time, assignee string) error {
 	})
 }
 
-// Product updates also catch stock changes that net to zero and log reversals.
-func captureCountSnapshot(tx *gorm.DB, item *models.StocktakeBatchItem) error {
+// Each warehouse has its own ledger version. An unrelated count in the other warehouse must not invalidate it.
+func captureCountSnapshot(tx *gorm.DB, item *models.StocktakeBatchItem, warehouse int) error {
 	var product models.Product
 	if err := tx.Select("id", "updated_at").First(&product, item.ProductID).Error; err != nil {
 		return err
 	}
 	item.SnapshotAt = &product.UpdatedAt
-	return tx.Model(&models.InventoryLog{}).Where("product_id = ?", item.ProductID).Select("COALESCE(MAX(id),0)").Scan(&item.SnapshotLogID).Error
+	return tx.Model(&models.InventoryLog{}).Where("product_id = ? AND warehouse_type = ?", item.ProductID, warehouse).Select("COALESCE(MAX(id),0)").Scan(&item.SnapshotLogID).Error
 }
 
-func countSnapshotChanged(tx *gorm.DB, item models.StocktakeBatchItem) (bool, error) {
+func countSnapshotChanged(tx *gorm.DB, item models.StocktakeBatchItem, warehouse int) (bool, error) {
 	if item.SnapshotAt == nil {
 		return false, nil
 	}
 	current := models.StocktakeBatchItem{ProductID: item.ProductID}
-	if err := captureCountSnapshot(tx, &current); err != nil {
+	if err := captureCountSnapshot(tx, &current, warehouse); err != nil {
 		return false, err
 	}
-	return !current.SnapshotAt.Equal(*item.SnapshotAt) || current.SnapshotLogID != item.SnapshotLogID, nil
+	return current.SnapshotLogID != item.SnapshotLogID, nil
 }
 
 func queueCountReview(tx *gorm.DB, batch models.StocktakeBatch, item *models.StocktakeBatchItem) error {
@@ -131,6 +146,10 @@ func queueCountReview(tx *gorm.DB, batch models.StocktakeBatch, item *models.Sto
 		WarehouseType: batch.WarehouseType, ExpectedStock: item.ExpectedStock, ActualStock: *item.ActualStock,
 		Difference: *item.ActualStock - item.ExpectedStock, StocktakeType: batch.StocktakeType, Remark: item.Remark,
 		OperatorID: batch.OperatorID, OperatorName: batch.OperatorName, Status: "pending"}
+	if item.CounterID != nil {
+		pending.OperatorID = item.CounterID
+		pending.OperatorName = item.CounterName
+	}
 	if err := tx.Create(&pending).Error; err != nil {
 		return err
 	}
@@ -155,5 +174,5 @@ func linkedCountChanged(tx *gorm.DB, pending models.PendingStocktake) (bool, err
 	if batch.Status != "in_progress" || item.Status != "pending_review" || item.PendingStocktakeID == nil || *item.PendingStocktakeID != pending.ID {
 		return false, errStocktakeBatchNotActive
 	}
-	return countSnapshotChanged(tx, item)
+	return countSnapshotChanged(tx, item, batch.WarehouseType)
 }

@@ -39,7 +39,8 @@ const completedItemCount = computed(() => draftItems.value.filter((item) => ['ap
 const pendingCount = computed(() => draftItems.value.filter((item) => item.status === 'pending_review').length)
 const conflictCount = computed(() => draftItems.value.filter((item) => item.status === 'conflict').length)
 const uncountedCount = computed(() => draftItems.value.filter((item) => item.status === 'uncounted').length)
-const filledUncountedCount = computed(() => draftItems.value.filter((item) => item.status === 'uncounted' && String(item.actual_input ?? '').trim() !== '').length)
+const canEdit = item => item.status === 'uncounted' && (!item.counter_id || item.counter_id === activeBatch.value?.viewer_id)
+const filledUncountedCount = computed(() => draftItems.value.filter((item) => canEdit(item) && String(item.actual_input ?? '').trim() !== '').length)
 const hasOwnActiveBatch = computed(() => batches.value.some((batch) => batch.status === 'in_progress'))
 
 const statusInfo = (status) => ({
@@ -131,7 +132,7 @@ const refreshActiveBatch = async () => {
 
 const saveItems = async (showMessage = true) => {
   if (!activeBatch.value || saving.value) return false
-  const editableItems = draftItems.value.filter((item) => item.status === 'uncounted')
+  const editableItems = draftItems.value.filter(canEdit)
   if (editableItems.length === 0) return true
   const items = []
   for (const item of editableItems) {
@@ -144,9 +145,12 @@ const saveItems = async (showMessage = true) => {
         return false
       }
     }
-    items.push({ id: item.id, actual_stock: actualStock, remark: String(item.remark || '').trim() })
+    if (actualStock !== null || item.actual_stock !== null && item.actual_stock !== undefined) {
+      items.push({ id: item.id, actual_stock: actualStock, remark: String(item.remark || '').trim() })
+    }
   }
 
+  if (!items.length) return true
   saving.value = true
   try {
     const res = await updateStocktakeBatchItems(activeBatch.value.id, {
@@ -297,6 +301,8 @@ onUnmounted(() => {
     <el-button :loading="batchesLoading" @click="historyVisible = true; loadBatches()">
       <el-icon><Document /></el-icon><span class="ml-1">我的盘库单</span>
     </el-button>
+    <el-button v-for="batch in batches.filter(item => item.status === 'in_progress' && item.batch_no.startsWith('MONTH-END-'))"
+      :key="batch.id" type="primary" @click="openBatch(batch.id)">月末盲盘 · {{ warehouseName(batch.warehouse_type) }} {{ batch.counted_count }}/{{ batch.item_count }}</el-button>
     <span v-if="blindStocktakeMode && !hasOwnActiveBatch" class="text-xs text-amber-700">其他员工正在盘库，库存信息暂时隐藏</span>
     <span v-else class="text-xs text-slate-400">按名称/型号和分类筛选；包含零库存商品，不受库存状态筛选影响</span>
 
@@ -339,6 +345,7 @@ onUnmounted(() => {
         <div class="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 p-3">
           <div class="space-y-1 text-sm text-slate-600">
             <div><span class="font-bold">仓库：</span>{{ warehouseName(activeBatch.warehouse_type) }}　<span class="font-bold">范围：</span>{{ activeBatch.scope_label }}</div>
+            <div v-if="activeBatch.co_operator_id" class="text-indigo-700">共同负责人 {{ activeBatch.operator_name }} · 每人提交本人清点的商品</div>
             <div><span class="font-bold">清点进度：</span>{{ completedItemCount }} / {{ draftItems.length }} 已完成，<template v-if="pendingCount > 0">{{ pendingCount }} 项待老板审核，</template>{{ conflictCount }} 项需重盘，{{ uncountedCount }} 项待录入</div>
             <div class="text-xs text-slate-400">本单纸面不显示账面数量；库存有变化时请刷新并重新清点冲突商品。</div>
             <div v-if="activeBatch.status === 'terminated'" class="text-xs font-semibold text-amber-700">本单已被管理员终止，清点记录保留但不能继续录入或提交。</div>
@@ -362,13 +369,14 @@ onUnmounted(() => {
             </el-table-column>
             <el-table-column label="实盘数量" width="145" align="center">
               <template #default="{ row }">
-                <el-input v-if="row.status === 'uncounted' && activeBatchEditable" v-model="row.actual_input" inputmode="numeric" placeholder="未盘；无货填 0" />
+                <el-input v-if="canEdit(row) && activeBatchEditable" v-model="row.actual_input" inputmode="numeric" placeholder="未盘；无货填 0" />
                 <span v-else>{{ row.actual_stock ?? '-' }}</span>
+                <small v-if="row.counter_name" class="block text-slate-500">{{ row.counter_name }}</small>
               </template>
             </el-table-column>
             <el-table-column label="差异说明" min-width="190">
               <template #default="{ row }">
-                <el-input v-if="row.status === 'uncounted' && activeBatchEditable" v-model="row.remark" maxlength="255" placeholder="填写盘点说明" />
+                <el-input v-if="canEdit(row) && activeBatchEditable" v-model="row.remark" maxlength="255" placeholder="填写盘点说明" />
                 <span v-else class="text-sm text-slate-600">{{ row.remark || '-' }}</span>
               </template>
             </el-table-column>

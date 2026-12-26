@@ -390,6 +390,8 @@ type PendingStocktake struct {
 
 // StocktakeBatch is a blind-count task created before employees count physical stock.
 type StocktakeBatch struct {
+	CoOperatorID *uint `gorm:"index" json:"co_operator_id,omitempty"`
+	ViewerID uint `gorm:"-" json:"viewer_id,omitempty"`
 	ID            uint                 `gorm:"primaryKey" json:"id"`
 	BatchNo       string               `gorm:"type:varchar(40);uniqueIndex;not null" json:"batch_no"`
 	WarehouseType int                  `gorm:"type:tinyint;not null;index" json:"warehouse_type"`
@@ -407,6 +409,8 @@ type StocktakeBatch struct {
 
 // StocktakeBatchItem stores a hidden book-stock snapshot and the employee's physical count.
 type StocktakeBatchItem struct {
+	CounterID *uint `gorm:"index" json:"counter_id,omitempty"`
+	CounterName string `gorm:"type:varchar(100)" json:"counter_name,omitempty"`
 	SnapshotAt         *time.Time `json:"-"`
 	SnapshotLogID      uint       `gorm:"not null;default:0" json:"-"`
 	ID                 uint       `gorm:"primaryKey" json:"id"`
