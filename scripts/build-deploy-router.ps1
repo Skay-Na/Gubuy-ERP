@@ -65,6 +65,7 @@ param(
   [string]$RouterUser,
   [string]$RouterPass,
   [string]$TarPath,
+  [string]$NodeImage,
   [string]$LocalBackupDir,
   [string]$RunTests,
   [string]$AuditDbName,
@@ -966,10 +967,16 @@ try {
   # --provenance=false：不需要构建溯源清单，省去 attestation manifest（镜像包更小、
   #   远端 load 更快），也消除「git was not found in PATH」的 provenance 警告。
   Write-Info "注入版本戳：GIT_COMMIT=$($script:GitCommit)"
-  & docker buildx build --platform $AppPlatform --provenance=false --build-arg "GIT_COMMIT=$($script:GitCommit)" --load -t $AppImage .
+  # 基础镜像限流时，可指定已核验的多架构 Node 镜像摘要。
+  $nodeContext = @()
+  if ($NodeImage) {
+    if ($NodeImage -notmatch '^[a-zA-Z0-9./:_-]+@sha256:[a-f0-9]{64}$') { Write-Fail "NodeImage 必须使用固定的镜像摘要" }
+    $nodeContext = @('--build-context', "node:22-alpine=docker-image://$NodeImage")
+  }
+  & docker buildx build @nodeContext --platform $AppPlatform --provenance=false --build-arg "GIT_COMMIT=$($script:GitCommit)" --load -t $AppImage .
   if ($LASTEXITCODE -ne 0) {
     Write-WarnMsg "常规构建失败，尝试 --pull=false（适合网络较差但本地已有基础镜像的情况）..."
-    & docker buildx build --platform $AppPlatform --provenance=false --build-arg "GIT_COMMIT=$($script:GitCommit)" --pull=false --load -t $AppImage .
+    & docker buildx build @nodeContext --platform $AppPlatform --provenance=false --build-arg "GIT_COMMIT=$($script:GitCommit)" --pull=false --load -t $AppImage .
     if ($LASTEXITCODE -ne 0) { Write-Fail "Docker 镜像构建失败。" }
   }
   # 构建后立刻校验镜像架构，防止把 amd64 镜像推上 arm64 软路由
