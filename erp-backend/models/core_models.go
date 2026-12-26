@@ -333,7 +333,8 @@ type FinancialLog struct {
 	ReversalPairID *uint    `gorm:"index;comment:冲销配对ID；配对日志(定金+退定金 / 销售+退款)汇总时排除" json:"reversal_pair_id,omitempty"`
 	// 客户端幂等键：手工记账可选携带，防重复记账
 	ClientRequestID *string   `gorm:"type:varchar(64);uniqueIndex:uniq_financial_logs_client_request_id;comment:客户端幂等键(防重复记账)" json:"client_request_id,omitempty"`
-	CreatedAt       time.Time `json:"created_at"`
+	// 对账保存按月范围锁读依赖此索引，避免全表扫描加行锁（评审#1）
+	CreatedAt       time.Time `gorm:"index" json:"created_at"`
 }
 
 // InboundRecord 入库记录表

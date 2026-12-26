@@ -50,7 +50,13 @@ func readReconciliation(tx *gorm.DB, month time.Time, lock bool) (reconciliation
 	if err := q.Find(&logs).Error; err != nil {
 		return result, err
 	}
-	if err := tx.Where("month=?", key).Find(&reviews).Error; err != nil {
+	// 锁读模式下三个数据源必须同为当前读：REPEATABLE READ 下 reviews/close 若仍是
+	// 快照读，会漏检事务开启后其他事务已提交的保存/封账，二次校验形同虚设
+	rq := tx.Where("month=?", key)
+	if lock {
+		rq = rq.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	if err := rq.Find(&reviews).Error; err != nil {
 		return result, err
 	}
 	byID := make(map[uint]*models.Reconciliation, len(reviews))
@@ -74,7 +80,12 @@ func readReconciliation(tx *gorm.DB, month time.Time, lock bool) (reconciliation
 	}
 	result.Digest = fmt.Sprintf("%x", sha256.Sum256(raw))
 	var close models.ReconciliationMonth
-	err = tx.Where("month=?", key).First(&close).Error
+	cq := tx.Where("month=?", key)
+	if lock {
+		// 封账行锁读：拦截并发封账/重开，且与其他路径保持 logs→reviews→close 的加锁顺序
+		cq = cq.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	err = cq.First(&close).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return result, err
 	}
@@ -135,52 +146,73 @@ func SaveReconciliation(c *gin.Context) {
 		return
 	}
 	err := config.DB.Transaction(func(tx *gorm.DB) error {
-		data, err := readReconciliation(tx, month, true)
+		// 无锁读取 + digest 乐观校验：旧实现整月 FOR UPDATE 在 created_at 缺索引时
+		// 会退化为全表扫描锁，拖慢前台开单；并发冲突改由提交前的锁读二次校验拦截
+		data, err := readReconciliation(tx, month, false)
 		if err != nil {
 			return err
 		}
 		if data.Digest != req.Digest || data.Completed {
 			return errReconciliation
 		}
+		// 先完成业务校验并准备好写入内容，不落库
+		var review *models.Reconciliation
 		if req.Complete {
 			if len(data.Rows) == 0 || data.Checked != len(data.Rows) || month.AddDate(0, 1, 0).After(time.Now()) {
 				return errReconciliation
 			}
-			close := models.ReconciliationMonth{Month: month.Format("2006-01"), Digest: data.Digest, Actor: c.GetString("username"), CompletedAt: time.Now()}
-			return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "month"}}, DoUpdates: clause.AssignmentColumns([]string{"digest", "actor", "completed_at"})}).Create(&close).Error
+		} else {
+			if req.Handwritten == nil || *req.Handwritten < 0 || *req.Handwritten > 9999999999 {
+				return errReconciliation
+			}
+			for _, row := range data.Rows {
+				if row.Log.ID != req.LogID {
+					continue
+				}
+				erp := moneyCents(row.Log.Amount)
+				reason := strings.TrimSpace(req.Reason)
+				checked := erp == *req.Handwritten
+				if checked {
+					req.Progress = "已核对"
+				} else {
+					if reason == "" {
+						return errReconciliation
+					}
+					switch req.Progress {
+					case "待查证", "查证中":
+					case "已说明":
+						checked = true
+					default:
+						return errReconciliation
+					}
+				}
+				r := models.Reconciliation{LogID: row.Log.ID, Month: month.Format("2006-01"), ERPAmount: erp, Handwritten: *req.Handwritten,
+					Reason: reason, Progress: req.Progress, Checked: checked, Actor: c.GetString("username")}
+				if row.Review != nil {
+					r.ID = row.Review.ID
+				}
+				review = &r
+				break
+			}
+			if review == nil {
+				return errReconciliation
+			}
 		}
-		if req.Handwritten == nil || *req.Handwritten < 0 || *req.Handwritten > 9999999999 {
+		// 提交前锁读二次校验 digest：REPEATABLE READ 下普通读只看到事务快照，
+		// 只有锁读（当前读）能发现读取期间其他事务已提交的改动，并发保存同一月时
+		// 后者 digest 不匹配会被拒绝；锁读范围已由 created_at 索引收窄为本月流水行
+		latest, err := readReconciliation(tx, month, true)
+		if err != nil {
+			return err
+		}
+		if latest.Digest != req.Digest || latest.Completed {
 			return errReconciliation
 		}
-		for _, row := range data.Rows {
-			if row.Log.ID != req.LogID {
-				continue
-			}
-			erp := moneyCents(row.Log.Amount)
-			reason := strings.TrimSpace(req.Reason)
-			checked := erp == *req.Handwritten
-			if checked {
-				req.Progress = "已核对"
-			} else {
-				if reason == "" {
-					return errReconciliation
-				}
-				switch req.Progress {
-				case "待查证", "查证中":
-				case "已说明":
-					checked = true
-				default:
-					return errReconciliation
-				}
-			}
-			review := models.Reconciliation{LogID: row.Log.ID, Month: month.Format("2006-01"), ERPAmount: erp, Handwritten: *req.Handwritten,
-				Reason: reason, Progress: req.Progress, Checked: checked, Actor: c.GetString("username")}
-			if row.Review != nil {
-				review.ID = row.Review.ID
-			}
-			return tx.Save(&review).Error
+		if review != nil {
+			return tx.Save(review).Error
 		}
-		return errReconciliation
+		close := models.ReconciliationMonth{Month: month.Format("2006-01"), Digest: data.Digest, Actor: c.GetString("username"), CompletedAt: time.Now()}
+		return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "month"}}, DoUpdates: clause.AssignmentColumns([]string{"digest", "actor", "completed_at"})}).Create(&close).Error
 	})
 	if errors.Is(err, errReconciliation) {
 		c.JSON(409, gin.H{"code": 409, "msg": err.Error()})
