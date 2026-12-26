@@ -6,6 +6,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { resolveOffboardingAlert } from '../../api/employees'
 import { useDashboard } from '../../composables/useDashboard'
 import { formatCurrency } from '../../utils/dashboard'
+import MonthlyReports from '../../components/dashboard/MonthlyReports.vue'
 import DashboardImportantReminders from '../../components/dashboard/DashboardImportantReminders.vue'
 import DashboardDetails from '../../components/dashboard/DashboardDetails.vue'
 import DashboardTrendChart from '../../components/dashboard/DashboardTrendChart.vue'
@@ -193,6 +194,7 @@ onMounted(refresh)
         <button class="refresh" :disabled="loading" aria-label="刷新看板" @click="refresh"><el-icon :class="{ spinning: loading }"><Refresh /></el-icon><span>刷新</span></button>
       </div>
     </header>
+    <MonthlyReports />
 
     <div v-if="period === 'custom'" class="date-range">
       <el-date-picker v-model="customDates" class="desktop-date" type="daterange" value-format="YYYY-MM-DD" range-separator="至" start-placeholder="开始日期" end-placeholder="结束日期" :clearable="false" @change="refresh" />

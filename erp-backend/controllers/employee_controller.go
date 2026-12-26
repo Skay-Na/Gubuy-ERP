@@ -15,6 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 )
 
 // hashPinIfSet 将明文 PIN 转为 bcrypt 哈希；空值原样返回（表示未设置）
@@ -347,6 +348,10 @@ func effectiveAttendanceEndDate(startMonth time.Time) time.Time {
 }
 
 func countAbsentDays(employee models.Employee, startMonth time.Time) int {
+	n, _ := countAbsentDaysDB(config.DB, employee, startMonth)
+	return n
+}
+func countAbsentDaysDB(db *gorm.DB, employee models.Employee, startMonth time.Time) (int, error) {
 	employeeID := employee.ID
 	firstDay := startMonth
 	employmentStart := employee.CreatedAt
@@ -365,12 +370,12 @@ func countAbsentDays(employee models.Employee, startMonth time.Time) int {
 		endDate = time.Date(employee.DeletedAt.Time.Year(), employee.DeletedAt.Time.Month(), employee.DeletedAt.Time.Day(), 0, 0, 0, 0, time.Local)
 	}
 	if endDate.Before(firstDay) {
-		return 0
+		return 0, nil
 	}
 
 	var logs []models.DailyAttendance
-	if err := config.DB.Where("employee_id = ? AND date >= ? AND date <= ?", employeeID, firstDay.Format("2006-01-02"), endDate.Format("2006-01-02")).Find(&logs).Error; err != nil {
-		return 0
+	if err := db.Where("employee_id = ? AND date >= ? AND date <= ?", employeeID, firstDay.Format("2006-01-02"), endDate.Format("2006-01-02")).Find(&logs).Error; err != nil {
+		return 0, err
 	}
 
 	checkedIn := make(map[string]bool, len(logs))
@@ -386,7 +391,7 @@ func countAbsentDays(employee models.Employee, startMonth time.Time) int {
 			absentDays++
 		}
 	}
-	return absentDays
+	return absentDays, nil
 }
 
 // UpdateAttendance 更新考勤

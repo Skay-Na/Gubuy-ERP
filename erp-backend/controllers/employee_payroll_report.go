@@ -9,6 +9,7 @@ import (
 
 	"erp-backend/config"
 	"erp-backend/models"
+	"gorm.io/gorm"
 )
 
 // chamberCommissionStart 商会订单分成起算点：2026-10 起的商会订单才计入提成
@@ -20,15 +21,18 @@ var chamberCommissionStart = time.Date(2026, 10, 1, 0, 0, 0, 0, time.Local)
 // 可选参数 includeDeparted：传 true 时用含离职的全量历史员工建档（工资条历史月视图用），
 // 默认仅在职员工（薪资结算抽屉口径不变）。
 func monthlyEmployeePayrollReport(startMonth time.Time, includeDeparted ...bool) ([]CommissionReportItem, error) {
+	return monthlyEmployeePayrollDB(config.DB, startMonth, includeDeparted...)
+}
+func monthlyEmployeePayrollDB(db *gorm.DB, startMonth time.Time, includeDeparted ...bool) ([]CommissionReportItem, error) {
 	withDeparted := len(includeDeparted) > 0 && includeDeparted[0]
 	endMonth := startMonth.AddDate(0, 1, 0)
 	month := startMonth.Format("2006-01")
 	var employees []models.Employee
-	if err := config.DB.Where("is_outsourced = ?", false).Find(&employees).Error; err != nil {
+	if err := db.Where("is_outsourced = ?", false).Find(&employees).Error; err != nil {
 		return nil, fmt.Errorf("查询员工: %w", err)
 	}
 	var historicalEmployees []models.Employee
-	if err := config.DB.Unscoped().Where("is_outsourced = ?", false).Find(&historicalEmployees).Error; err != nil {
+	if err := db.Unscoped().Where("is_outsourced = ?", false).Find(&historicalEmployees).Error; err != nil {
 		return nil, fmt.Errorf("查询历史员工: %w", err)
 	}
 	roster := employees
@@ -47,7 +51,7 @@ func monthlyEmployeePayrollReport(startMonth time.Time, includeDeparted ...bool)
 		}
 	}
 	var orders []models.Order
-	if err := config.DB.Preload("OrderItems.Product", productWithDeleted).
+	if err := db.Preload("OrderItems.Product", productWithDeleted).
 		Where("created_at >= ? AND created_at < ? AND order_status = 1", startMonth, endMonth).
 		Order("created_at asc, id asc").Find(&orders).Error; err != nil {
 		return nil, fmt.Errorf("查询订单: %w", err)
@@ -69,8 +73,14 @@ func monthlyEmployeePayrollReport(startMonth time.Time, includeDeparted ...bool)
 			continue
 		}
 		var attendance models.MonthlyAttendance
-		config.DB.Where("employee_id = ? AND month = ?", employee.ID, month).Find(&attendance)
-		item.AbsentDays = countAbsentDays(employee, startMonth)
+		if err := db.Where("employee_id = ? AND month = ?", employee.ID, month).Find(&attendance).Error; err != nil {
+			return nil, fmt.Errorf("月考勤: %w", err)
+		}
+		absent, err := countAbsentDaysDB(db, employee, startMonth)
+		if err != nil {
+			return nil, fmt.Errorf("考勤记录: %w", err)
+		}
+		item.AbsentDays = absent
 		item.ManualLeaveDays = attendance.LeaveDays
 		if attendance.ID == 0 {
 			item.ManualLeaveDays = item.AbsentDays
@@ -86,7 +96,7 @@ func monthlyEmployeePayrollReport(startMonth time.Time, includeDeparted ...bool)
 		item.FinalSalary = math.Floor(float64(moneyCents(item.BaseSalary)+moneyCents(item.TotalCommission)-moneyCents(item.Deduction)) / 100)
 	}
 	var completedOffboardings []models.EmployeeOffboarding
-	if err := config.DB.Where("settlement_month = ? AND status = ?", month, "completed").Find(&completedOffboardings).Error; err != nil {
+	if err := db.Where("settlement_month = ? AND status = ?", month, "completed").Find(&completedOffboardings).Error; err != nil {
 		return nil, fmt.Errorf("查询离职结算快照: %w", err)
 	}
 	for _, settlement := range completedOffboardings {

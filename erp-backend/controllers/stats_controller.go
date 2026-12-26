@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 // MonthlyStatsResponse 月度统计响应
@@ -28,7 +29,10 @@ type MonthlyStatsResponse struct {
 // 开票成本 = 国补订单（subsidy_amount>0）客户实付 × 4%（2026-11-01 业主定稿）。
 // GetMonthlyStats 与真实净利润工具共用，保证三处口径永远一致。
 func monthlyGrossProfitStats(startTime, endTime time.Time) (revenue, grossProfit float64, uncostedCount int64, err error) {
-	if err = config.DB.Model(&models.Order{}).
+	return monthlyGrossProfitDB(config.DB, startTime, endTime)
+}
+func monthlyGrossProfitDB(db *gorm.DB, startTime, endTime time.Time) (revenue, grossProfit float64, uncostedCount int64, err error) {
+	if err = db.Model(&models.Order{}).
 		Where("order_status = 1 AND created_at >= ? AND created_at <= ?", startTime, endTime).
 		Select("COALESCE(SUM(total_amount - discount_amount), 0)").
 		Scan(&revenue).Error; err != nil {
@@ -36,14 +40,14 @@ func monthlyGrossProfitStats(startTime, endTime time.Time) (revenue, grossProfit
 	}
 
 	var totalItemCost float64
-	if err = config.DB.Table("order_items").
+	if err = db.Table("order_items").
 		Joins("JOIN orders ON order_items.order_id = orders.id").
 		Where("orders.order_status = 1 AND orders.created_at >= ? AND orders.created_at <= ?", startTime, endTime).
 		Select("COALESCE(SUM(order_items.quantity * order_items.unit_cost), 0)").
 		Scan(&totalItemCost).Error; err != nil {
 		return
 	}
-	if err = config.DB.Table("order_items").
+	if err = db.Table("order_items").
 		Joins("JOIN orders ON order_items.order_id = orders.id").
 		Where("orders.order_status = 1 AND orders.created_at >= ? AND orders.created_at <= ? AND order_items.unit_cost <= 0", startTime, endTime).
 		Count(&uncostedCount).Error; err != nil {
@@ -51,7 +55,7 @@ func monthlyGrossProfitStats(startTime, endTime time.Time) (revenue, grossProfit
 	}
 
 	var totalFees float64
-	if err = config.DB.Model(&models.Order{}).
+	if err = db.Model(&models.Order{}).
 		Where("order_status = 1 AND created_at >= ? AND created_at <= ?", startTime, endTime).
 		Select("COALESCE(SUM(delivery_fee + installation_fee + referral_fee + commission_amount + trade_in_amount), 0)").
 		Scan(&totalFees).Error; err != nil {
@@ -60,7 +64,7 @@ func monthlyGrossProfitStats(startTime, endTime time.Time) (revenue, grossProfit
 
 	// 国补单开票成本（客户实付 × 4%，2026-11-01 业主定稿），毛利中扣除
 	var subsidyPaid float64
-	if err = config.DB.Model(&models.Order{}).
+	if err = db.Model(&models.Order{}).
 		Where("order_status = 1 AND subsidy_amount > 0 AND created_at >= ? AND created_at <= ?", startTime, endTime).
 		Select("COALESCE(SUM(actual_pay_amount), 0)").
 		Scan(&subsidyPaid).Error; err != nil {
@@ -157,7 +161,7 @@ func payrollBelongsToWindow(relatedNo string, createdAt, startTime, endTime time
 	// related_no 形如 PAY-<YYYY-MM>-<员工ID>，月份本身含连字符，
 	// 取 "PAY-" 前缀后的前 7 位解析，不按 "-" 切分
 	if strings.HasPrefix(relatedNo, "PAY-") && len(relatedNo) >= len("PAY-")+7 {
-		if parsed, err := time.ParseInLocation("2006-01", relatedNo[len("PAY-"):len("PAY-")+7], time.Local); err == nil {
+		if parsed, err := time.ParseInLocation("2006-01", relatedNo[len("PAY-"):len("PAY-")+7], startTime.Location()); err == nil {
 			monthStart := parsed
 			monthEnd := parsed.AddDate(0, 1, 0).Add(-time.Nanosecond)
 			return !monthStart.After(endTime) && !monthEnd.Before(startTime)

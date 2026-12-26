@@ -34,6 +34,8 @@ type ResetSystemRequest struct {
 // @Success 200 {object} APIResponse "成功响应"
 // @Security ApiKeyAuth
 func ResetSystem(c *gin.Context) {
+	monthlyRestoreGate.Lock()
+	defer monthlyRestoreGate.Unlock()
 	// 这里可以加一个简单的校验，或者从 Header 传一个 RESET 标记
 	var req ResetSystemRequest
 	if err := c.ShouldBindJSON(&req); err != nil || req.Confirm != "RESET" {
@@ -47,6 +49,7 @@ func ResetSystem(c *gin.Context) {
 	// 清空所有业务表 (按照依赖关系逆序删除或直接 TRUNCATE)
 	// 注意：MySQL 中如果有外键约束，TRUNCATE 可能会失败，可以使用 DELETE
 	tables := []interface{}{
+		&models.MonthlyReportView{}, &models.MonthlyReport{},
 		&models.EmployeeOffboardingAlert{},
 		&models.EmployeeHandoverTask{},
 		&models.EmployeeOffboarding{},
@@ -161,6 +164,8 @@ func ExportBackup(c *gin.Context) {
 // @ID post_api_system_restore
 // @Router /api/system/restore [post]
 func ImportBackup(c *gin.Context) {
+	monthlyRestoreGate.Lock()
+	defer monthlyRestoreGate.Unlock()
 	file, err := c.FormFile("file")
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "msg": "未接收到上传的文件"})
@@ -534,6 +539,8 @@ func collectRestoreCounts() gin.H {
 		"products",
 		"inventory_logs",
 		"financial_logs",
+		"monthly_reports",
+		"monthly_report_views",
 		"ai_imports",
 		"ai_provider_configs",
 		"ai_agent_attachments",

@@ -167,6 +167,9 @@ func SetupRouter() *gin.Engine {
 			adminAuth.Any("/ai/manager/*path", func(c *gin.Context) {
 				c.JSON(http.StatusNotFound, gin.H{"code": http.StatusNotFound, "msg": "该 Agent 工作台功能已停用"})
 			})
+			adminAuth.GET("/monthly-reports", controllers.ListMonthlyReports)
+			adminAuth.POST("/monthly-reports", controllers.CreateMonthlyReport)
+			adminAuth.GET("/monthly-reports/:id", controllers.DownloadMonthlyReport)
 			adminAuth.GET("/system/backup", controllers.ExportBackup)
 			adminAuth.PUT("/system-settings/:key", controllers.UpdateSystemSetting)
 			adminAuth.POST("/system/restore", controllers.ImportBackup)
