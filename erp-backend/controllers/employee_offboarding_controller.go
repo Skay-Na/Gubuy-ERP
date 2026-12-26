@@ -194,6 +194,11 @@ func CreateEmployeeOffboarding(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "创建离职交接单失败"})
 		return
 	}
+	if err := handoverFollowups(tx, employee.ID, req.SuccessorEmployeeID, c.GetString("username")); err != nil {
+		tx.Rollback()
+		c.JSON(http.StatusConflict, gin.H{"code": 409, "msg": "请先为未结束的装修客户安排接手人"})
+		return
+	}
 	if err := tx.Model(&employee).Updates(map[string]interface{}{
 		"employment_status": models.EmployeeStatusOffboarding,
 		"last_working_date": lastWorkingDate,

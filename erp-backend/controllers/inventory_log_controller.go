@@ -148,7 +148,7 @@ func GetInventoryLogs(c *gin.Context) {
 		"total":     total,
 		"page":      page,
 		"page_size": pageSize,
-		"data":      logs,
+		"data":      visibleInventoryLogs(c, logs),
 	})
 }
 
@@ -230,7 +230,7 @@ func GetGlobalInventoryLogs(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"code":  200,
 		"total": total,
-		"data":  logs,
+		"data":  visibleInventoryLogs(c, logs),
 	})
 }
 

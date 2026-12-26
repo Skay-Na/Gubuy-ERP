@@ -167,8 +167,8 @@
 
       <!-- 今日待办条：开单数 / 待收尾款 / 打卡状态闭环（2026-12-11 审查 UI-6） -->
       <div class="bg-white border-b border-slate-50 px-4 md:px-6 py-1.5 flex items-center gap-4 text-[10px] md:text-xs text-slate-500">
-        <span>今日开单 <b class="text-blue-600 tabular-nums">{{ todayOrderCount }}</b> 单</span>
-        <span :class="todoPendingBalanceCount > 0 ? 'text-orange-600 font-bold' : ''">待收尾款 <b class="tabular-nums">{{ todoPendingBalanceCount }}</b> 笔 · ¥{{ todoPendingBalanceAmount.toFixed(2) }}</span>
+        <span>今日开单 <b class="text-blue-600 tabular-nums">{{ todayOrderCount ?? '—' }}</b> 单</span>
+        <span :class="todoPendingBalanceCount > 0 ? 'text-orange-600 font-bold' : ''">待收尾款 <b class="tabular-nums">{{ todoPendingBalanceCount ?? '—' }}</b> 笔 · {{ todoPendingBalanceAmount == null ? '—' : '¥' + todoPendingBalanceAmount.toFixed(2) }}</span>
         <span class="ml-auto" :class="todayAttendance?.check_in ? 'text-green-500' : 'text-red-400 font-bold'">
           {{ !todayAttendance?.check_in ? '今日未打卡' : (todayAttendance?.check_out ? '今日已打卡下班' : '在岗 · 记得下班打卡') }}
         </span>
@@ -241,7 +241,7 @@
       </div>
 
       <!-- 中间滚动区域：商品网格 -->
-      <div class="flex-1 overflow-y-auto p-4 pb-32">
+      <div class="flex-1 overflow-y-auto p-4 pb-40">
         <!-- 加载中：骨架屏 -->
         <div v-if="loading" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3">
           <el-skeleton v-for="i in 12" :key="i" animated>
@@ -286,7 +286,6 @@
             <div class="flex-1 min-w-0">
               <div class="font-bold text-slate-800 text-sm line-clamp-2 leading-tight h-9 mb-1">{{ row.name }}</div>
               <div class="flex flex-wrap gap-1 mb-2">
-                <el-tag v-if="getProductCost(row) <= 0" type="danger" size="small" class="!px-1.5 !h-5 !text-[10px]">成本待维护</el-tag>
                 <el-tag v-if="blindStocktakeMode || row.store_stock == null" type="warning" size="small" class="!px-1.5 !h-5 !text-[10px]">库存盘点中</el-tag>
                 <template v-else>
                   <el-tag :type="row.store_stock > 0 ? 'success' : 'danger'" size="small" class="!px-1.5 !h-5 !text-[10px]">店:{{ row.store_stock }}</el-tag>
@@ -297,19 +296,14 @@
             <div class="flex justify-between items-end mt-auto pt-2 border-t border-slate-50">
               <div class="flex flex-col">
                 <div v-if="isSpecialActive(row)" class="flex flex-col">
-                  <span class="text-[10px] text-slate-400 line-through">¥{{ ((row.avg_cost || row.latest_cost || 0) / (1 - (row.margin_rate || 0))).toFixed(0) }}</span>
                   <div class="flex items-center gap-1">
                     <span class="font-black text-red-600 text-lg leading-none">
                       <span class="text-xs">¥</span>{{ row.special_price.toFixed(0) }}
                     </span>
-                    <span class="bg-red-50 text-red-500 text-[9px] px-1 rounded font-bold border border-red-100">
-                      立省 ¥{{ (((row.avg_cost || row.latest_cost || 0) / (1 - (row.margin_rate || 0))) - row.special_price).toFixed(0) }}
-                    </span>
                   </div>
                 </div>
                 <div v-else class="flex flex-col">
-                  <span v-if="getProductCost(row) > 0" class="font-black text-slate-800 text-lg leading-none">¥{{ calculateMinPrice(row).toFixed(0) }}</span>
-                  <span v-else class="text-xs text-amber-600 font-bold">先维护商品成本</span>
+                  <span class="text-xs text-slate-600">开单时填写成交价</span>
                 </div>
               </div>
               <div class="bg-blue-600 text-white p-1.5 rounded-lg">
@@ -321,7 +315,7 @@
       </div>
 
       <!-- 底部吸底结算条：增加安全区域适配 -->
-      <div class="fixed bottom-0 left-0 w-full bg-white/90 backdrop-blur-md shadow-[0_-4px_20px_rgba(0,0,0,0.1)] px-4 pt-2 pb-[calc(8px+env(safe-area-inset-bottom,0px))] z-40 flex justify-between items-center border-t border-slate-100">
+      <div class="checkout-strip fixed left-0 w-full bg-white/90 backdrop-blur-md shadow-[0_-4px_20px_rgba(0,0,0,0.1)] px-4 pt-2 pb-[calc(8px+env(safe-area-inset-bottom,0px))] z-40 flex justify-between items-center border-t border-slate-100">
         <div class="flex items-center gap-3 cursor-pointer py-1" @click="openDrawer">
           <el-badge :value="cart.length" :hidden="cart.length === 0" type="danger">
             <div class="bg-blue-600 p-2 rounded-xl text-white shadow-lg shadow-blue-200">
@@ -341,6 +335,34 @@
         </div>
       </div>
 
+      <nav class="work-nav" aria-label="员工工作台">
+        <button @click="todoVisible = true">今日待办</button>
+        <button @click="followupsVisible = true">客户跟进</button>
+        <button @click="openDrawer">销售开单</button>
+        <button @click="openInventoryPage">库存盘点</button>
+        <button @click="showPerformance">个人业绩</button>
+      </nav>
+      <el-drawer v-model="todoVisible" title="今日待办" size="min(100%, 420px)">
+        <div class="todo-list">
+          <el-button @click="todoVisible = false; followupsVisible = true">客户跟进</el-button>
+          <el-button @click="todoVisible = false; openInventoryPage()">盘点任务</el-button>
+          <el-button @click="showTodoOrders('payment')">未收尾款 {{ todoPendingBalanceCount ?? '—' }} 笔</el-button>
+          <el-button @click="showTodoOrders('pending_delivery')">待配送</el-button>
+          <el-button @click="showTodoOrders('pending_install')">待安装</el-button>
+        </div>
+      </el-drawer>
+      <el-drawer v-model="followupsVisible" title="客户跟进" size="min(100%, 520px)" destroy-on-close>
+        <FollowupPanel staff />
+      </el-drawer>
+      <el-drawer v-model="performanceVisible" title="今日个人业绩" size="min(100%, 420px)">
+        <el-button v-if="performanceFailed" @click="showPerformance">加载失败 · 重试</el-button>
+        <p v-else-if="!performance">正在加载…</p>
+        <template v-else>
+          <p>今日成交 {{ performance.order_count }} 单</p>
+          <p>商品销售额（折前）¥{{ performance.total_sales.toFixed(2) }}</p>
+          <p>预计提成 ¥{{ performance.estimated_comm.toFixed(2) }}</p>
+        </template>
+      </el-drawer>
       <el-drawer v-model="drawerVisible" direction="rtl" :size="isMobile ? '100%' : '500px'" :show-close="false">
         <template #header>
           <div class="flex items-center justify-between px-4 py-3 border-b border-slate-100 bg-white">
@@ -365,8 +387,8 @@
                 <el-switch v-model="item.isGift" size="small" />
               </div>
               <div class="flex justify-between items-center mt-2" :class="{'opacity-40 pointer-events-none': item.isGift}">
-                <div class="text-xs text-slate-600">成交单价 (底价:¥{{ item.minPrice.toFixed(2) }})</div>
-                <el-input-number v-model="item.price" :min="0" :precision="2" :controls="false" size="small" class="!w-24" :class="{'price-warning': item.price < item.minPrice && !item.isGift}" />
+                <div class="text-xs text-slate-600">成交单价</div>
+                <el-input-number v-model="item.price" :min="0" :precision="2" :controls="false" size="small" class="!w-24" placeholder="请输入" />
               </div>
               <div class="flex justify-between items-center mt-2">
                 <div class="text-xs text-slate-600">购买数量</div>
@@ -1301,6 +1323,8 @@
 </template>
 
 <script setup>
+import FollowupPanel from '../components/FollowupPanel.vue'
+import request from '../utils/request'
 import { ref, computed, onMounted, onUnmounted, watch, nextTick, markRaw } from 'vue'
 import { useRouter } from 'vue-router'
 import { Search, ShoppingCart, Delete, Switch, Plus, Back, List, SwitchButton, Shop, Box, Cloudy, CreditCard, OfficeBuilding, Wallet, Close, Lightning, Menu, Calendar, Refresh , Document, Star, Money, User, Promotion, WarningFilled} from '@element-plus/icons-vue'
@@ -1465,6 +1489,21 @@ const handleCheckOut = async () => {
 
 // 订单跟踪逻辑
 const ordersDrawerVisible = ref(false)
+const followupsVisible = ref(false)
+const todoVisible = ref(false)
+const performanceVisible = ref(false)
+const performance = ref(null)
+const performanceFailed = ref(false)
+async function showPerformance() {
+  performanceVisible.value = true
+  performance.value = null
+  performanceFailed.value = false
+  try {
+    performance.value = (await request.get('/api/employees/' + currentEmployee.value.id + '/stats')).result
+  } catch {
+    performanceFailed.value = true
+  }
+}
 const ordersLoading = ref(false)
 const myOrders = ref([])
 const orderSearchKeyword = ref('')
@@ -1528,6 +1567,15 @@ const installerOptions = computed(() => {
     { label: '店内正式员工', options: staff }
   ]
 })
+
+function showTodoOrders(type) {
+  todoVisible.value = false
+  orderStatusFilter.value = '1'
+  orderTypeFilter.value = ''
+  paymentFilter.value = type === 'payment' ? '1' : ''
+  fulfillmentFilter.value = type === 'payment' ? '' : type
+  openOrdersDrawer()
+}
 
 const openOrdersDrawer = () => {
   ordersDrawerVisible.value = true
@@ -1917,17 +1965,6 @@ const isSpecialActive = (product) => {
   return now >= start && now <= end
 }
 
-const calculateMinPrice = (product) => {
-  if (isSpecialActive(product)) {
-    return product.special_price
-  }
-  const cost = getProductCost(product)
-  const rate = Number(product.margin_rate) || 0
-  return cost / (1 - rate)
-}
-
-const getProductCost = (product) => Number(product.avg_cost) > 0 ? Number(product.avg_cost) : Number(product.latest_cost) || 0
-
 const fetchProducts = async () => {
   loading.value = true
   try {
@@ -1972,11 +2009,6 @@ const toggleSpecial = () => {
 }
 
 const addToCart = (product) => {
-  if (getProductCost(product) <= 0) {
-    ElMessage.warning('该商品尚未建立有效成本，请先维护商品成本后再开单')
-    return
-  }
-  const minPrice = calculateMinPrice(product)
   const existing = cart.value.find(item => item.id === product.id)
   if (existing) {
     existing.quantity++
@@ -1986,11 +2018,8 @@ const addToCart = (product) => {
       id: product.id,
       name: product.name,
       category_name: product.category?.name || product.Category?.name || '',
-      minPrice: minPrice,
-      price: Math.ceil(minPrice),
+      price: isSpecialActive(product) ? product.special_price : undefined,
       quantity: 1,
-      store_stock: product.store_stock,
-      cloud_stock: product.cloud_stock,
       isGift: false
     })
     ElMessage.success(`已加入购物车`)
@@ -2024,7 +2053,7 @@ const isBossCustomer = ref(false)
 const orderType = ref(1)
 
 const originalTotal = computed(() => {
-  return cart.value.reduce((sum, item) => sum + (item.isGift ? 0 : item.price * item.quantity), 0)
+  return cart.value.reduce((sum, item) => sum + (item.isGift ? 0 : (item.price ?? 0) * item.quantity), 0)
 })
 
 const subsidyAmount = computed(() => {
@@ -2082,18 +2111,20 @@ const mixedPaymentRemaining = computed(() => {
 })
 
 // 员工端今日待办：今日开单数 + 本人待收尾款（后端按员工 token 自动限定归属）（2026-12-11 审查 UI-6）
-const todayOrderCount = ref(0)
-const todoPendingBalanceCount = ref(0)
-const todoPendingBalanceAmount = ref(0)
+const todayOrderCount = ref(null)
+const todoPendingBalanceCount = ref(null)
+const todoPendingBalanceAmount = ref(null)
 const fetchTodayTodo = async () => {
   if (!currentEmployee.value) return
-  const paidOf = order => Number(order.payment_status === 2 ? order.actual_pay_amount : order.deposit_amount || 0)
+  todayOrderCount.value = null
+  todoPendingBalanceCount.value = null
+  todoPendingBalanceAmount.value = null
   try {
     // 今日开单数
     const todayRes = await fetchOrdersApi({
       order_status: '1',
-      start_date: dayjs().startOf('day').toISOString(),
-      end_date: dayjs().endOf('day').toISOString(),
+      start_date: dayjs().format('YYYY-MM-DD'),
+      end_date: dayjs().format('YYYY-MM-DD'),
       page: 1,
       page_size: 200
     })
@@ -2103,13 +2134,13 @@ const fetchTodayTodo = async () => {
   } catch (e) { /* 待办条拉取失败不打扰收银主流程 */ }
   try {
     // 待收尾款（不限日期，本人全部未结清订单）
-    const pendingRes = await fetchOrdersApi({ order_status: '1', payment_status: '1', page: 1, page_size: 500 })
+    const pendingRes = await fetchOrdersApi({ order_status: '1', payment_status: '1', fields: 'light' })
     if (pendingRes.data.code === 200) {
       const list = pendingRes.data.data || []
       let count = 0
       let amount = 0
       for (const order of list) {
-        const remain = Math.max(0, Number(order.total_amount || 0) - paidOf(order))
+        const remain = Math.max(0, Number(order.actual_pay_amount) - Number(order.deposit_amount))
         if (remain > 0.001) { count += 1; amount += remain }
       }
       todoPendingBalanceCount.value = count
@@ -2212,6 +2243,7 @@ onUnmounted(() => {
 
 const handleCheckout = async () => {
   if (!ensureCheckedInBeforeCheckout()) return
+  if (cart.value.some(item => !item.isGift && !(item.price > 0))) return ElMessage.warning('请填写每件非赠品的成交单价')
   if (!customerName.value) return ElMessage.warning('请输入客户姓名')
   if (useBackdate.value && !backdateTime.value) return ElMessage.warning('请选择补录的开单时间，或关闭补录开关')
   if (useBackdate.value && dayjs(backdateTime.value).isAfter(dayjs())) {
@@ -2238,7 +2270,7 @@ const handleCheckout = async () => {
       items: cart.value.map(i => ({
         product_id: i.id,
         quantity: i.quantity,
-        unit_price: i.price,
+        unit_price: i.isGift ? 0 : i.price,
         is_gift: i.isGift
       })),
       is_subsidy: isSubsidized.value,
@@ -2363,6 +2395,14 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.todo-list { display: grid; gap: 10px; padding: 14px; }
+.todo-list button { margin: 0; min-height: 44px; }
+.el-drawer :deep(.cases) { padding: 12px; }
+.work-nav { position: fixed; bottom: 0; left: 0; width: 100%; display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); background: white; padding-bottom: env(safe-area-inset-bottom); z-index: 40; }
+.work-nav button { min-height: 48px; font-size: 13px; font-weight: 600; color: #443087; border: 0; background: #f6f6fc; }
+.work-nav button:active { background: #e9e4ff; }
+.checkout-strip { bottom: calc(48px + env(safe-area-inset-bottom)); }
+
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
@@ -2572,10 +2612,6 @@ onUnmounted(() => {
   height: 3px;
   background-color: #7a70ff;
   border-radius: 2px;
-}
-
-.price-warning :deep(.el-input__wrapper) {
-  box-shadow: 0 0 0 1px #ef4444 inset !important;
 }
 
 :deep(.el-drawer__header) {

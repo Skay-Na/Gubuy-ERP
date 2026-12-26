@@ -97,6 +97,8 @@ type BreakdownDetailResponse struct {
 
 // breakdownTypeTitles 明细类型 → 标题。列配置由前端 drillColumns.js 维护。
 var breakdownTypeTitles = map[string]string{
+	"customer_receipts": "客户净实收明细",
+	"cash_flow":         "资金净流量明细",
 	"revenue":           "销售额明细",
 	"cost":              "货品成本明细",
 	"delivery":          "配送费明细",
@@ -336,6 +338,8 @@ func GetBreakdownDetail(c *gin.Context) {
 	)
 
 	switch breakdownType {
+	case "customer_receipts", "cash_flow":
+		list, total, totalAmount, err = dashboardFlowDetails(startTime, endTime, breakdownType == "customer_receipts", page, pageSize)
 	case "revenue", "trend_orders":
 		// trend_orders：趋势柱覆盖区间（前端传 period=custom + 起止日期），必须显式传区间。
 		if breakdownType == "trend_orders" && startTime.IsZero() {
@@ -795,6 +799,7 @@ func invoiceCostBreakdown(startTime, endTime time.Time, page, pageSize int) ([]B
 	totalAmount := math.Round(subsidyPaid*invoiceCostRate*100) / 100
 	return rows, total, totalAmount, nil
 }
+
 // 口径与 GetFinanceSummary 一致：payment_status=1 AND order_status=1，金额 = actual_pay_amount - deposit_amount。
 func pendingBalanceBreakdown(page, pageSize int) ([]BreakdownOrderRow, int64, float64, error) {
 	scope := func() *gorm.DB {

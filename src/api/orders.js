@@ -3,6 +3,7 @@ import request from '../utils/request'
 
 // 查询订单列表
 export const fetchOrders = params => request.get('/api/orders', { params })
+export const fetchLedgerOrder = (id, orderNo) => request.get(`/api/bookkeeping/orders/${id}`, { params: { order_no: orderNo } })
 
 // 创建订单（含行项与支付信息）
 export const createOrder = data => request.post('/api/orders', data)

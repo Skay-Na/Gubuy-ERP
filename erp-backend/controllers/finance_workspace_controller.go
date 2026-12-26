@@ -208,15 +208,20 @@ func GetFinanceWorkspace(c *gin.Context) {
 		}
 	}
 	customerByOrderNo := map[string]string{}
+	orderIDByNo := map[string]uint{}
 	if len(relatedNos) > 0 {
 		keys := make([]string, 0, len(relatedNos))
 		for orderNo := range relatedNos {
 			keys = append(keys, orderNo)
 		}
 		var orders []models.Order
-		config.DB.Select("order_no, customer_name").Where("order_no IN ?", keys).Find(&orders)
+		if err := config.DB.Select("id, order_no, customer_name").Where("order_no IN ?", keys).Find(&orders).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "读取关联订单失败"})
+			return
+		}
 		for _, order := range orders {
 			customerByOrderNo[order.OrderNo] = order.CustomerName
+			orderIDByNo[order.OrderNo] = order.ID
 		}
 	}
 	recentFlows := make([]gin.H, 0, len(flows))
@@ -234,6 +239,7 @@ func GetFinanceWorkspace(c *gin.Context) {
 			"flow_type":     flow.FlowType,
 			"amount":        workspaceRound(flow.Amount),
 			"related_no":    flow.RelatedNo,
+			"order_id":      orderIDByNo[flow.RelatedNo],
 			"customer_name": customerByOrderNo[flow.RelatedNo],
 			"remark":        flow.Remark,
 		})

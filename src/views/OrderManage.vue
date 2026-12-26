@@ -24,16 +24,11 @@
               <el-button type="primary" size="large" @click="handleExport" class="shadow-sm font-bold">导出明细</el-button>
             </div>
             <div class="grid grid-cols-12 gap-3">
-              <el-date-picker
-                v-model="selectedMonth"
-                type="month"
-                format="YYYY-MM"
-                value-format="YYYY-MM"
-                placeholder="订单月份"
-                clearable
-                class="!w-full shadow-sm col-span-6"
-                @change="searchOrders"
-              />
+              <div class="col-span-12">
+                <PeriodSelect :start="selectedRange[0]" :end="selectedRange[1]" @apply="applyRange">
+                  <el-button @click="selectedRange = []; searchOrders()">全部日期</el-button>
+                </PeriodSelect>
+              </div>
               <el-select
                 v-model="selectedCategoryId"
                 clearable
@@ -782,14 +777,9 @@
     <el-drawer v-model="filterDrawerVisible" title="筛选订单" direction="btt" size="78%" class="md:hidden">
       <div class="space-y-4">
         <div>
-          <label class="block text-sm font-bold text-slate-700 mb-2">订单月份</label>
-          <input
-            v-model="selectedMonth"
-            type="month"
-            inputmode="none"
-            aria-label="订单月份"
-            class="mobile-native-date-input"
-          />
+          <PeriodSelect :start="selectedRange[0]" :end="selectedRange[1]" @apply="applyRange">
+            <el-button @click="selectedRange = []; searchOrders()">全部日期</el-button>
+          </PeriodSelect>
         </div>
         <div>
           <label class="block text-sm font-bold text-slate-700 mb-2">订单类型</label>
@@ -927,6 +917,7 @@
 </template>
 
 <script setup>
+import PeriodSelect from '../components/PeriodSelect.vue'
 import { ref, onMounted, onUnmounted, computed, nextTick, watch, h } from 'vue'
 import { useRoute } from 'vue-router'
 import {
@@ -960,7 +951,11 @@ const orders = ref([])
 const allOrders = ref([])
 const loading = ref(false)
 const searchKeyword = ref('')
-const selectedMonth = ref('')
+const selectedRange = ref([])
+function applyRange(start, end) {
+  selectedRange.value = [start, end]
+  searchOrders()
+}
 const activeTab = ref('all')
 // 服务端分页（订单只会越来越多，全量拉取会越来越卡）
 const currentPage = ref(1)
@@ -1088,13 +1083,13 @@ const buildOrderQueryParams = () => {
   else if (activeTab.value === 'pending_install') params.fulfillment_status = 'pending_install'
   else if (activeTab.value === 'pending_balance') params.payment_status = selectedPaymentStatus.value || '1'
   else if (activeTab.value === 'pending_subsidy') params.subsidy_status = selectedSubsidyStatus.value || '1'
-  if (selectedMonth.value) {
-    params.start_date = dayjs(selectedMonth.value).startOf('month').toISOString()
-    params.end_date = dayjs(selectedMonth.value).endOf('month').toISOString()
+  if (selectedRange.value.length === 2) {
+    params.start_date = selectedRange.value[0]
+    params.end_date = selectedRange.value[1]
   } else if (activeTab.value === 'this_month') {
     // 快捷页签：本月订单（用户未手动选月份时按当前自然月过滤；2026-12-11 审查 UI-5）
-    params.start_date = dayjs().startOf('month').toISOString()
-    params.end_date = dayjs().endOf('month').toISOString()
+    params.start_date = dayjs().startOf('month').format('YYYY-MM-DD')
+    params.end_date = dayjs().endOf('month').format('YYYY-MM-DD')
   }
   Object.keys(params).forEach(key => {
     if (params[key] === '' || params[key] === null || params[key] === undefined) delete params[key]
@@ -1241,7 +1236,7 @@ const openLinkedOrder = async orderNo => {
 	const normalizedOrderNo = String(orderNo || '').trim()
 	if (!normalizedOrderNo) return false
 	activeTab.value = 'all'
-	selectedMonth.value = ''
+	selectedRange.value = []
 	selectedCategoryId.value = ''
 	selectedPaymentStatus.value = ''
 	selectedFulfillmentStatus.value = ''
@@ -1277,7 +1272,7 @@ const applyMobileFilters = () => {
 }
 
 const resetMobileFilters = () => {
-  selectedMonth.value = ''
+  selectedRange.value = []
   selectedCategoryId.value = ''
   selectedOrderType.value = ''
   selectedPaymentStatus.value = ''
@@ -1804,7 +1799,7 @@ onMounted(async () => {
   if (filterTabs.some(item => item.value === tabFromQuery)) {
     activeTab.value = tabFromQuery
   } else if (isMobileView.value) {
-    activeTab.value = 'todo'
+    activeTab.value = 'all'
   }
   // 支持深链预置筛选（如 /admin/orders?order_type=2 直达商会订单）
   if (['1', '2'].includes(String(route.query.order_type || ''))) {

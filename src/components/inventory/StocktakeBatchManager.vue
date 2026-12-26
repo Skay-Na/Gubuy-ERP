@@ -45,7 +45,7 @@ const hasOwnActiveBatch = computed(() => batches.value.some((batch) => batch.sta
 const statusInfo = (status) => ({
   uncounted: { label: '待录入', type: 'info' },
   applied: { label: '已调整', type: 'success' },
-  pending_review: { label: '历史待审核', type: 'warning' },
+  pending_review: { label: '待老板审核', type: 'warning' },
   approved: { label: '审核通过', type: 'success' },
   rejected: { label: '审核驳回', type: 'danger' },
   conflict: { label: '库存有变化', type: 'danger' },
@@ -190,7 +190,7 @@ const submitBatch = async () => {
     const errors = results.filter((item) => item.status === 'error')
     await Promise.all([refreshActiveBatch(), loadBatches()])
     const summary = [`已调整 ${applied} 项`, `库存冲突 ${conflicts} 项`]
-    if (review > 0) summary.push(`历史待审核 ${review} 项`)
+    if (review > 0) summary.push(`待老板审核 ${review} 项`)
     if (uncountedCount.value > 0) summary.push(`尚未提交 ${uncountedCount.value} 项`)
     if (errors.length > 0) ElMessage.warning(summary.join('，'))
     else ElMessage.success(summary.join('，'))
@@ -339,13 +339,13 @@ onUnmounted(() => {
         <div class="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 p-3">
           <div class="space-y-1 text-sm text-slate-600">
             <div><span class="font-bold">仓库：</span>{{ warehouseName(activeBatch.warehouse_type) }}　<span class="font-bold">范围：</span>{{ activeBatch.scope_label }}</div>
-            <div><span class="font-bold">清点进度：</span>{{ completedItemCount }} / {{ draftItems.length }} 已完成，<template v-if="pendingCount > 0">{{ pendingCount }} 项历史待审核，</template>{{ conflictCount }} 项需重盘，{{ uncountedCount }} 项待录入</div>
+            <div><span class="font-bold">清点进度：</span>{{ completedItemCount }} / {{ draftItems.length }} 已完成，<template v-if="pendingCount > 0">{{ pendingCount }} 项待老板审核，</template>{{ conflictCount }} 项需重盘，{{ uncountedCount }} 项待录入</div>
             <div class="text-xs text-slate-400">本单纸面不显示账面数量；库存有变化时请刷新并重新清点冲突商品。</div>
             <div v-if="activeBatch.status === 'terminated'" class="text-xs font-semibold text-amber-700">本单已被管理员终止，清点记录保留但不能继续录入或提交。</div>
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <span class="text-sm text-slate-500">差异性质</span>
-            <el-select v-model="stocktakeTypeDraft" class="!w-36" :disabled="!activeBatchEditable">
+            <el-select v-model="stocktakeTypeDraft" class="!w-36" :disabled="!activeBatchEditable || activeBatch.batch_no.startsWith('MONTH-END-')">
               <el-option label="正常损耗" :value="1" />
               <el-option label="业务调整" :value="2" />
             </el-select>
@@ -368,7 +368,7 @@ onUnmounted(() => {
             </el-table-column>
             <el-table-column label="差异说明" min-width="190">
               <template #default="{ row }">
-                <el-input v-if="row.status === 'uncounted' && activeBatchEditable" v-model="row.remark" maxlength="255" placeholder="数量有差异时必填" />
+                <el-input v-if="row.status === 'uncounted' && activeBatchEditable" v-model="row.remark" maxlength="255" placeholder="填写盘点说明" />
                 <span v-else class="text-sm text-slate-600">{{ row.remark || '-' }}</span>
               </template>
             </el-table-column>
@@ -378,7 +378,7 @@ onUnmounted(() => {
             <el-table-column label="操作" width="100" fixed="right">
               <template #default="{ row }">
                 <el-button v-if="row.status === 'conflict' && activeBatchEditable" link type="warning" @click="refreshConflict(row)">刷新重盘</el-button>
-                <span v-else-if="row.status === 'pending_review'" class="text-xs text-slate-400">历史待审核</span>
+                <span v-else-if="row.status === 'pending_review'" class="text-xs text-slate-400">待老板审核</span>
                 <span v-else class="text-xs text-slate-400">-</span>
               </template>
             </el-table-column>

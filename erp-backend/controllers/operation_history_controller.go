@@ -129,10 +129,22 @@ func GetOperationHistory(c *gin.Context) {
 			CreatedAt: record.CreatedAt,
 			UndoneAt:  record.UndoneAt,
 			UndoneBy:  record.UndoneBy,
-			CanUndo:   record.UndoneAt == nil,
+			CanUndo:   record.UndoneAt == nil && operationCanUndo(record),
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{"code": 200, "data": items})
+}
+
+func operationCanUndo(record models.OperationHistory) bool {
+	if record.Method == "SYSTEM" {
+		return false
+	}
+	for _, change := range decodeOperationHistoryChanges(record.Changes) {
+		if !undoableOperationTables[change.Table] {
+			return false
+		}
+	}
+	return true
 }
 
 func operationHistoryEmployees(records []models.OperationHistory) (map[uint]string, map[string]string) {
@@ -1350,6 +1362,18 @@ func UndoOperation(c *gin.Context) {
 		return
 	}
 	for _, change := range changes {
+		if change.Table == "orders" || change.Table == "financial_logs" {
+			var linked int64
+			query := tx.Model(&models.FollowupEvent{}).Where("source_order_id=? OR linked_order_id=?", change.ID, change.ID)
+			if change.Table == "financial_logs" {
+				query = tx.Model(&models.Reconciliation{}).Where("log_id=?", change.ID)
+			}
+			if err := query.Count(&linked).Error; err != nil || linked > 0 {
+				tx.Rollback()
+				c.JSON(http.StatusConflict, gin.H{"code": 409, "msg": "已有跟进或对账记录，请先核查关联业务"})
+				return
+			}
+		}
 		if !undoableOperationTables[change.Table] || change.ID == 0 {
 			tx.Rollback()
 			c.JSON(http.StatusConflict, gin.H{"code": 409, "msg": "操作记录数据不完整，无法安全撤销"})

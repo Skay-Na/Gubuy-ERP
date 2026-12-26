@@ -45,6 +45,13 @@ type DailySaleTrend struct {
 
 // FinanceSummaryResponse 财务总览响应数据结构
 type FinanceSummaryResponse struct {
+	CustomerReceipts         float64           `json:"customer_receipts"`
+	CashFlow                 float64           `json:"cash_flow"`
+	SoldQuantity             int64             `json:"sold_quantity"`
+	PendingDelivery          int64             `json:"pending_delivery"`
+	PendingInstall           int64             `json:"pending_install"`
+	ActiveCounts             int64             `json:"active_counts"`
+	CompletedCounts          int64             `json:"completed_counts"`
 	TodayRevenue             float64           `json:"today_revenue"`
 	TotalIncome              float64           `json:"total_income"`
 	TotalExpense             float64           `json:"total_expense"`
@@ -249,6 +256,10 @@ func GetFinanceSummary(c *gin.Context) {
 		return
 	}
 
+	if err := dashboardActivity(&summary, startTime, endTime); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "读取经营动态失败"})
+		return
+	}
 	// 1. 营业额 (Revenue) - 仅统计正常订单
 	db := config.DB.Model(&models.Order{}).Where("order_status = 1")
 	if !startTime.IsZero() {
@@ -257,7 +268,10 @@ func GetFinanceSummary(c *gin.Context) {
 	if !endTime.IsZero() {
 		db = db.Where("created_at <= ?", endTime)
 	}
-	db.Select("COALESCE(SUM(total_amount - discount_amount), 0)").Scan(&summary.TodayRevenue)
+	if err := db.Select("COALESCE(SUM(total_amount - discount_amount), 0)").Scan(&summary.TodayRevenue).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "读取经营汇总失败"})
+		return
+	}
 
 	// 2. 期间现金流入/流出 - 基于财务流水表，排除成对冲销记录。
 	incomeDB := config.DB.Model(&models.FinancialLog{}).
@@ -269,7 +283,10 @@ func GetFinanceSummary(c *gin.Context) {
 	if !endTime.IsZero() {
 		incomeDB = incomeDB.Where("created_at <= ?", endTime)
 	}
-	incomeDB.Select("COALESCE(SUM(amount), 0)").Scan(&summary.TotalIncome)
+	if err := incomeDB.Select("COALESCE(SUM(amount), 0)").Scan(&summary.TotalIncome).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "读取经营汇总失败"})
+		return
+	}
 
 	expenseDB := config.DB.Model(&models.FinancialLog{}).
 		Where("flow_type = ?", 2).
@@ -280,15 +297,21 @@ func GetFinanceSummary(c *gin.Context) {
 	if !endTime.IsZero() {
 		expenseDB = expenseDB.Where("created_at <= ?", endTime)
 	}
-	expenseDB.Select("COALESCE(SUM(amount), 0)").Scan(&summary.TotalExpense)
+	if err := expenseDB.Select("COALESCE(SUM(amount), 0)").Scan(&summary.TotalExpense).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "读取经营汇总失败"})
+		return
+	}
 
 	// 3. 国补待回款：统一口径，逐单 pending 可用额 = GREATEST(subsidy_pending_amount - subsidy_received_amt, 0)。
 	//    逐单 clamp（主理人已拍板），与明细钻取接口的合计完全一致，不再依赖生成/回款两个总额相减。
 	var pendingSubsidyTotal float64
-	config.DB.Model(&models.Order{}).
+	if err := config.DB.Model(&models.Order{}).
 		Where("order_status = 1 AND subsidy_pending_amount > 0").
 		Select("COALESCE(SUM(GREATEST(subsidy_pending_amount - subsidy_received_amt, 0)), 0)").
-		Scan(&pendingSubsidyTotal)
+		Scan(&pendingSubsidyTotal).Error; err != nil {
+		c.JSON(500, gin.H{"code": 500, "msg": "读取待回款失败"})
+		return
+	}
 	summary.PendingSubsidy = pendingSubsidyTotal
 
 	// 4. 订单数 (OrderCount) - 仅正常订单
@@ -299,22 +322,34 @@ func GetFinanceSummary(c *gin.Context) {
 	if !endTime.IsZero() {
 		orderCountDB = orderCountDB.Where("created_at <= ?", endTime)
 	}
-	orderCountDB.Count(&summary.OrderCount)
+	if err := orderCountDB.Count(&summary.OrderCount).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "读取经营汇总失败"})
+		return
+	}
 
 	// 5. 待收尾款总额 (PendingBalance) 和 欠款订单数 (PendingBalanceCount) - 存量数据
 	//    逐单 clamp：只统计「实收 < 定金」的欠款单。若直接对全部 payment_status=1 的单求
 	//    SUM(actual_pay - deposit)，个别多付单的负差额会把别的单真实欠款冲掉，造成少报。
-	config.DB.Model(&models.Order{}).
+	if err := config.DB.Model(&models.Order{}).
 		Where("payment_status = ? AND order_status = 1 AND actual_pay_amount > deposit_amount", 1).
 		Select("COALESCE(SUM(actual_pay_amount - deposit_amount), 0)").
-		Scan(&summary.PendingBalance)
+		Scan(&summary.PendingBalance).Error; err != nil {
+		c.JSON(500, gin.H{"code": 500, "msg": "读取尾款失败"})
+		return
+	}
 
-	config.DB.Model(&models.Order{}).
+	if err := config.DB.Model(&models.Order{}).
 		Where("payment_status = ? AND order_status = 1 AND actual_pay_amount > deposit_amount", 1).
-		Count(&summary.PendingBalanceCount)
+		Count(&summary.PendingBalanceCount).Error; err != nil {
+		c.JSON(500, gin.H{"code": 500, "msg": "读取尾款笔数失败"})
+		return
+	}
 
 	// 6. 各账户余额
-	config.DB.Order("id asc").Find(&summary.Accounts)
+	if err := config.DB.Order("id asc").Find(&summary.Accounts).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "读取经营汇总失败"})
+		return
+	}
 
 	employeeIDStr := c.Query("employee_id")
 
@@ -340,7 +375,10 @@ func GetFinanceSummary(c *gin.Context) {
 	}
 
 	// LIMIT 10：看板只展示 Top5，留余量；避免订单量增长后每次刷新全量拖回所有商品
-	topDB.Group("products.id").Order("quantity desc").Limit(10).Scan(&summary.TopProducts)
+	if err := topDB.Group("products.id").Order("quantity desc").Limit(10).Scan(&summary.TopProducts).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "读取经营汇总失败"})
+		return
+	}
 
 	// 8. 销售毛利 (GrossProfit)
 	var totalFees struct {
@@ -357,7 +395,10 @@ func GetFinanceSummary(c *gin.Context) {
 	if !endTime.IsZero() {
 		feeDB = feeDB.Where("created_at <= ?", endTime)
 	}
-	feeDB.Select("COALESCE(SUM(delivery_fee), 0) as delivery_fee, COALESCE(SUM(installation_fee), 0) as installation_fee, COALESCE(SUM(referral_fee), 0) as referral_fee, COALESCE(SUM(commission_amount), 0) as commission_amount, COALESCE(SUM(trade_in_amount), 0) as trade_in_amount").Scan(&totalFees)
+	if err := feeDB.Select("COALESCE(SUM(delivery_fee), 0) as delivery_fee, COALESCE(SUM(installation_fee), 0) as installation_fee, COALESCE(SUM(referral_fee), 0) as referral_fee, COALESCE(SUM(commission_amount), 0) as commission_amount, COALESCE(SUM(trade_in_amount), 0) as trade_in_amount").Scan(&totalFees).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "读取订单费用失败"})
+		return
+	}
 
 	var totalCost float64
 	costDB := config.DB.Table("order_items").
@@ -455,13 +496,16 @@ func GetFinanceSummary(c *gin.Context) {
 		GrossProfit   float64 `gorm:"column:gross_profit"`
 		NetProfit     float64 `gorm:"column:net_profit"`
 	}
-	engDB.Select("COUNT(*) AS project_count, "+
+	if err := engDB.Select("COUNT(*) AS project_count, "+
 		"COALESCE(SUM(contract_total), 0) AS contract_total, "+
 		// 设备毛利/净利均扣开票税点（合同额 × 4%，2026-11-02 业主定稿），与工程模块口径一致
 		"COALESCE(SUM(contract_total - cost_total - contract_total * ?), 0) AS gross_profit, "+
 		"COALESCE(SUM(contract_total - cost_total - expense_total - contract_total * ?), 0) AS net_profit",
 		services.EngTaxRate, services.EngTaxRate).
-		Scan(&engAgg)
+		Scan(&engAgg).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "读取工程汇总失败"})
+		return
+	}
 	summary.EngProjectCount = engAgg.ProjectCount
 	summary.EngContractTotal = engAgg.ContractTotal
 	summary.EngGrossProfit = engAgg.GrossProfit
@@ -498,7 +542,10 @@ func GetFinanceSummary(c *gin.Context) {
 	} else if employeeIDStr != "" {
 		rankDB = rankDB.Where("orders.order_type != 2 AND orders.employee_id = ?", employeeIDStr)
 	}
-	rankDB.Group(employeeRankIDExpr + ", " + bossRankExpr).Order("revenue desc").Scan(&summary.EmployeeRankings)
+	if err := rankDB.Group(employeeRankIDExpr + ", " + bossRankExpr).Order("revenue desc").Scan(&summary.EmployeeRankings).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "读取经营汇总失败"})
+		return
+	}
 
 	// 10. 分类销售 (CategorySales)
 	catDB := config.DB.Table("order_items").
@@ -514,7 +561,10 @@ func GetFinanceSummary(c *gin.Context) {
 		catDB = catDB.Where("orders.created_at <= ?", endTime)
 	}
 	// LIMIT 10：同热销排行，看板只展示 Top5
-	catDB.Group("products.category_id").Order("revenue desc").Limit(10).Scan(&summary.CategorySales)
+	if err := catDB.Group("products.category_id").Order("revenue desc").Limit(10).Scan(&summary.CategorySales).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "读取经营汇总失败"})
+		return
+	}
 
 	// 11. 销售趋势 (SalesTrend)
 	// revenue 口径与销售额 KPI 保持一致：SUM(total_amount - discount_amount)，否则有折扣单时趋势图会高于 KPI
@@ -527,7 +577,10 @@ func GetFinanceSummary(c *gin.Context) {
 	if !endTime.IsZero() {
 		trendDB = trendDB.Where("created_at <= ?", endTime)
 	}
-	trendDB.Group("DATE(created_at)").Order("date asc").Scan(&summary.SalesTrend)
+	if err := trendDB.Group("DATE(created_at)").Order("date asc").Scan(&summary.SalesTrend).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "读取经营汇总失败"})
+		return
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"code": 200,

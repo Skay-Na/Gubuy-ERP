@@ -1,8 +1,9 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Right } from '@element-plus/icons-vue'
 import { fetchBreakdownDetail, fetchProfitBreakdown } from '../../api/dashboardDrill'
+import OrderDetailDrawer from '../finance/OrderDetailDrawer.vue'
 import {
   NET_PROFIT_VIEW_TYPE,
   formatMoney,
@@ -33,6 +34,14 @@ const breakdownData = ref(null)
 
 const isMobile = ref(false)
 let mediaQuery = null
+const orderTrace = reactive({ visible: false, orderNo: '' })
+
+function openOrderTrace(row) {
+  const orderNo = row?.order_no || row?.related_no
+  if (!orderNo) return
+  orderTrace.orderNo = orderNo
+  orderTrace.visible = true
+}
 
 const current = computed(() => stack.value[stack.value.length - 1] || null)
 const isNetProfit = computed(() => current.value?.type === NET_PROFIT_VIEW_TYPE)
@@ -223,10 +232,22 @@ function handleMediaChange(event) {
             :prop="col.prop"
             :label="col.label"
             :align="col.align || 'left'"
-            :formatter="onTableFormat(col)"
             :min-width="isMobile ? (col.prop === 'amount' ? 92 : 100) : (col.prop === 'amount' ? 110 : 120)"
             show-overflow-tooltip
-          />
+          >
+            <template #default="{ row }">
+              <button
+                v-if="col.prop === 'amount' && (row.order_no || row.related_no)"
+                type="button"
+                class="drill-amount-btn"
+                title="点击追溯详细订单"
+                @click.stop="openOrderTrace(row)"
+              >
+                {{ col.formatter ? col.formatter(row[col.prop], row) : row[col.prop] }}
+              </button>
+              <span v-else>{{ col.formatter ? col.formatter(row[col.prop], row) : row[col.prop] }}</span>
+            </template>
+          </el-table-column>
         </el-table>
 
         <div class="drill-footer">
@@ -245,6 +266,7 @@ function handleMediaChange(event) {
         </div>
       </template>
     </div>
+    <OrderDetailDrawer v-model:visible="orderTrace.visible" :order-no="orderTrace.orderNo" />
   </el-drawer>
 </template>
 
@@ -262,6 +284,8 @@ function handleMediaChange(event) {
 .drill-error button{border:1px solid #f0c7c7;border-radius:8px;padding:5px 12px;background:#fff;color:#b02f2f;font-weight:700;cursor:pointer}
 .drill-empty{padding-top:40px}
 .drill-table{margin:14px 16px 0;width:auto;background:#fff;border-radius:12px}
+.drill-amount-btn{padding:0;border:0;border-bottom:1px dashed #635bff;background:transparent;color:#4b44c8;font-weight:750;font-size:inherit;font-variant-numeric:tabular-nums;cursor:pointer}
+.drill-amount-btn:hover{border-bottom-style:solid;opacity:.82}
 .drill-footer{margin-top:auto;display:flex;flex-direction:column;gap:10px;padding:14px 16px 18px}
 .drill-total{display:flex;justify-content:space-between;align-items:center;padding:13px 16px;background:#fff;border:1px solid #e8edf3;border-radius:12px}
 .drill-total span{color:#66758a;font-size:12px;font-weight:650}

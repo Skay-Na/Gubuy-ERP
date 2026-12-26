@@ -410,7 +410,8 @@ func CreateOrder(c *gin.Context) {
 		})
 		return
 	}
-	if req.BypassPriceCheck && strings.HasPrefix(c.GetString("username"), "emp_") {
+	staff := strings.HasPrefix(c.GetString("username"), "emp_")
+	if req.BypassPriceCheck && staff {
 		c.JSON(http.StatusForbidden, gin.H{"code": 403, "msg": "低于成本开单需要管理员授权"})
 		return
 	}
@@ -470,6 +471,9 @@ func CreateOrder(c *gin.Context) {
 		idempotencyErr := tx.Where("client_request_id = ?", req.ClientRequestID).First(&existing).Error
 		if idempotencyErr == nil {
 			tx.Rollback()
+			if employeeOrderReceipt(c, existing, true) {
+				return
+			}
 			var existingItems []models.OrderItem
 			config.DB.Where("order_id = ?", existing.ID).Find(&existingItems)
 			c.JSON(http.StatusOK, gin.H{
@@ -595,6 +599,11 @@ func CreateOrder(c *gin.Context) {
 		cloudDeductionQty := 0
 		if req.DeliveryMethod == 1 { // 门店自提
 			if product.StoreStock < item.Quantity {
+				if staff {
+					tx.Rollback()
+					c.JSON(http.StatusBadRequest, gin.H{"code": 400, "msg": "门店库存不足"})
+					return
+				}
 				tx.Rollback()
 				c.JSON(http.StatusBadRequest, gin.H{
 					"code": 400,
@@ -610,6 +619,11 @@ func CreateOrder(c *gin.Context) {
 			}
 		} else if req.DeliveryMethod == 2 { // 历史订单兼容：主仓发货
 			if product.MainStock < item.Quantity {
+				if staff {
+					tx.Rollback()
+					c.JSON(http.StatusBadRequest, gin.H{"code": 400, "msg": "库存不足"})
+					return
+				}
 				tx.Rollback()
 				c.JSON(http.StatusBadRequest, gin.H{"code": 400, "msg": fmt.Sprintf("商品 %s 主仓库存不足 (当前: %d)", product.Name, product.MainStock)})
 				return
@@ -680,6 +694,10 @@ func CreateOrder(c *gin.Context) {
 			// 成交底价使用与订单成本快照相同的成本口径。
 			if !req.BypassPriceCheck && unitPrice < unitCost {
 				tx.Rollback()
+				if staff {
+					c.JSON(http.StatusBadRequest, gin.H{"code": 400, "msg": "成交价未通过校验，请联系管理员授权"})
+					return
+				}
 				c.JSON(http.StatusBadRequest, gin.H{
 					"code": 400,
 					"msg":  fmt.Sprintf("商品 %s 成交价(¥%.2f)低于成本价(¥%.2f)，请联系管理员授权", product.Name, unitPrice, unitCost),
@@ -858,6 +876,9 @@ func CreateOrder(c *gin.Context) {
 			tx.Rollback()
 			var existing models.Order
 			if lookupErr := config.DB.Where("client_request_id = ?", req.ClientRequestID).First(&existing).Error; lookupErr == nil {
+				if employeeOrderReceipt(c, existing, true) {
+					return
+				}
 				var existingItems []models.OrderItem
 				config.DB.Where("order_id = ?", existing.ID).Find(&existingItems)
 				c.JSON(http.StatusOK, gin.H{
@@ -930,6 +951,11 @@ func CreateOrder(c *gin.Context) {
 		})
 		return
 	}
+	if err := registerFollowup(tx, order, c.GetString("username")); err != nil {
+		tx.Rollback()
+		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "装修跟进建档失败，开单已回滚"})
+		return
+	}
 	if err := attachOrderToActiveOffboarding(tx, order, order.EmployeeID); err != nil {
 		tx.Rollback()
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "订单交接任务登记失败，开单已回滚"})
@@ -972,6 +998,9 @@ func CreateOrder(c *gin.Context) {
 		return
 	}
 
+	if employeeOrderReceipt(c, order, false) {
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"code":     200,
 		"msg":      "下单成功",
@@ -1069,7 +1098,9 @@ func applyOrderFilters(query *gorm.DB, keyword, subsidyStatus, paymentStatus, fu
 	if startDate != "" {
 		query = query.Where("created_at >= ?", startDate)
 	}
-	if endDate != "" {
+	if end, err := time.ParseInLocation(time.DateOnly, endDate, time.Local); err == nil {
+		query = query.Where("created_at < ?", end.AddDate(0, 0, 1))
+	} else if endDate != "" {
 		query = query.Where("created_at <= ?", endDate)
 	}
 	if categoryID != "" {
@@ -1171,6 +1202,9 @@ func GetOrders(c *gin.Context) {
 	fields := c.Query("fields")
 
 	query := config.DB.Order("created_at desc")
+	if exact := c.Query("order_no"); exact != "" {
+		query = query.Where("order_no = ?", exact)
+	}
 	if employee, isEmployeeToken, err := currentEmployeeScope(c); isEmployeeToken {
 		if err != nil {
 			c.JSON(http.StatusUnauthorized, gin.H{"code": 401, "msg": "员工身份无效，请重新登录"})
@@ -1178,6 +1212,9 @@ func GetOrders(c *gin.Context) {
 		}
 		// 老板客单归属 BOSS001 后，员工按「实际登记人」查回自己录的老板客单。
 		query = query.Where("employee_id = ? OR registered_by_id = ?", employee.ID, employee.ID)
+	}
+	if strings.HasPrefix(c.GetString("username"), "emp_") && fields != "light" {
+		fields = ""
 	}
 	if fields != "" && fields != "light" {
 		query = query.Select(strings.Split(fields, ","))
@@ -1217,7 +1254,7 @@ func GetOrders(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
 			"code":  200,
 			"msg":   "查询成功",
-			"data":  orders,
+			"data":  visibleOrders(c, orders),
 			"total": total,
 		})
 		return
@@ -1234,7 +1271,7 @@ func GetOrders(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"code": 200,
 		"msg":  "查询成功",
-		"data": orders,
+		"data": visibleOrders(c, orders),
 	})
 }
 
@@ -1865,6 +1902,11 @@ func cancelOrderWithOptions(c *gin.Context, allowFulfilled bool) {
 			"code": 500,
 			"msg":  "订单状态更新失败",
 		})
+		return
+	}
+	if err := cancelFollowup(tx, order, c.GetString("username")); err != nil {
+		tx.Rollback()
+		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "跟进档案更新失败，取消已回滚"})
 		return
 	}
 	alertType := "order_cancelled"
@@ -2902,6 +2944,10 @@ func CreateAIOrder(c *gin.Context) {
 			tx.Rollback()
 			var candidates []map[string]interface{}
 			for _, p := range products {
+				if strings.HasPrefix(c.GetString("username"), "emp_") {
+					candidates = append(candidates, gin.H{"id": p.ID, "name": p.Name})
+					continue
+				}
 				candidates = append(candidates, map[string]interface{}{
 					"id":          p.ID,
 					"name":        p.Name,

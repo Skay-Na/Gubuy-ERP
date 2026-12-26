@@ -5,11 +5,13 @@ import test from 'node:test'
 const orderSource = await readFile(new URL('./OrderManage.vue', import.meta.url), 'utf8')
 const payrollSource = await readFile(new URL('../components/employee/PayrollWorkspace.vue', import.meta.url), 'utf8')
 
-test('order history filters by one complete month', () => {
-  assert.match(orderSource, /v-model="selectedMonth"[\s\S]*?type="month"/)
+test('order history sends a committed date range on desktop and mobile and retains the whole-month shortcut', () => {
+  assert.equal(orderSource.match(/<PeriodSelect .*@apply="applyRange"/g)?.length, 2)
+  assert.match(orderSource, /params.start_date = selectedRange.value\[0\]/)
+  assert.match(orderSource, /params.end_date = selectedRange.value\[1\]/)
   assert.doesNotMatch(orderSource, /type="daterange"/)
-  assert.match(orderSource, /startOf\('month'\)\.toISOString\(\)/)
-  assert.match(orderSource, /endOf\('month'\)\.toISOString\(\)/)
+  assert.match(orderSource, /startOf\('month'\)\.format\('YYYY-MM-DD'\)/)
+  assert.match(orderSource, /endOf\('month'\)\.format\('YYYY-MM-DD'\)/)
 })
 
 test('order history exposes deleted-employee follow-up filter to list and export queries', () => {

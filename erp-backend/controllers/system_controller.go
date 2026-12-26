@@ -49,6 +49,9 @@ func ResetSystem(c *gin.Context) {
 	// 清空所有业务表 (按照依赖关系逆序删除或直接 TRUNCATE)
 	// 注意：MySQL 中如果有外键约束，TRUNCATE 可能会失败，可以使用 DELETE
 	tables := []interface{}{
+		&models.FollowupEvent{}, &models.Followup{}, &models.FollowupRule{},
+		&models.Reconciliation{}, &models.ReconciliationMonth{},
+		&models.PendingStocktake{}, &models.StocktakeBatchItem{}, &models.StocktakeBatch{},
 		&models.MonthlyReportView{}, &models.MonthlyReport{},
 		&models.EmployeeOffboardingAlert{},
 		&models.EmployeeHandoverTask{},
@@ -539,6 +542,8 @@ func collectRestoreCounts() gin.H {
 		"products",
 		"inventory_logs",
 		"financial_logs",
+		"followups", "followup_events", "followup_rules", "reconciliations", "reconciliation_months",
+		"stocktake_batches", "stocktake_batch_items", "pending_stocktakes",
 		"monthly_reports",
 		"monthly_report_views",
 		"ai_imports",

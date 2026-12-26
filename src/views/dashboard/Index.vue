@@ -6,6 +6,8 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { resolveOffboardingAlert } from '../../api/employees'
 import { useDashboard } from '../../composables/useDashboard'
 import { formatCurrency } from '../../utils/dashboard'
+import FollowupPanel from '../../components/FollowupPanel.vue'
+import PeriodSelect from '../../components/PeriodSelect.vue'
 import MonthlyReports from '../../components/dashboard/MonthlyReports.vue'
 import DashboardImportantReminders from '../../components/dashboard/DashboardImportantReminders.vue'
 import DashboardDetails from '../../components/dashboard/DashboardDetails.vue'
@@ -15,17 +17,11 @@ import { buildPeriodParams } from '../../components/dashboard/drillColumns'
 import { barDateRange } from '../../utils/trendAggregate'
 
 const router = useRouter()
-const { summary, prevSummary, totalBalance, loading, error, updatedAt, employeeOffboardingAlerts, employeeOffboardingAlertsError, employeeOffboardingAlertsLoading, load, loadEmployeeOffboardingAlerts } = useDashboard()
+const { summary, monthSummary, prevSummary, totalBalance, loading, error, updatedAt, employeeOffboardingAlerts, employeeOffboardingAlertsError, employeeOffboardingAlertsLoading, load, loadEmployeeOffboardingAlerts } = useDashboard()
 const period = shallowRef('today')
 const customDates = shallowRef([])
-const periods = [
-  { value: 'today', label: '今日' },
-  { value: 'month', label: '本月' },
-  { value: 'last_month', label: '上月' },
-  { value: 'year', label: '本年' },
-  { value: 'custom', label: '自定义' }
-]
-const periodLabel = computed(() => periods.find(item => item.value === period.value)?.label || '本期')
+const periods = [{ value: 'last_month', label: '上月' }, { value: 'year', label: '本年' }]
+const periodLabel = computed(() => ({ today: '今日', custom: '所选期间' }[period.value] || periods.find(item => item.value === period.value)?.label))
 const updateText = computed(() => updatedAt.value ? `更新于 ${updatedAt.value.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}` : '等待数据')
 const orderCount = computed(() => Number(summary.value.order_count || 0))
 const revenue = computed(() => Number(summary.value.today_revenue || 0))
@@ -69,9 +65,13 @@ const engNote = computed(() => {
 
 const kpis = computed(() => [
   { label: '销售额', value: formatCurrency(revenue.value), delta: revenueDelta.value, note: `${orderCount.value} 单 · 客单 ${formatCurrency(orderCount.value ? revenue.value / orderCount.value : 0)}`, drill: { type: 'revenue' }, fallbackRoute: '/admin/orders', tone: 'primary' },
+  { label: '客户净实收', value: formatCurrency(summary.value.customer_receipts), note: '定金及货款扣除退款', drill: { type: 'customer_receipts' }, tone: 'balance' },
+  { label: '预计利润（销售毛利）', value: costIncomplete.value ? '待核算' : formatCurrency(summary.value.gross_profit), note: '扣除订单成本、费用及提成', drill: { type: 'net_profit' }, tone: 'profit' },
+  { label: '成交订单', value: orderCount.value + ' 单', note: summary.value.sold_quantity + ' 件商品 · 不含赠品', drill: { type: 'revenue' }, tone: 'primary' },
+  { label: '待收尾款', value: formatCurrency(summary.value.pending_balance), note: `${summary.value.pending_balance_count} 单未结清 · 全部期间`, drill: { type: 'pending_balance' }, fallbackRoute: '/admin/orders?tab=pending_balance', tone: 'balance' },
+  { label: '现金净流量', value: formatCurrency(summary.value.cash_flow), note: '资金账户收支净额', drill: { type: 'cash_flow' }, tone: 'balance' },
   { label: '经营净利润', value: costIncomplete.value ? '待核算' : formatCurrency(netProfit.value), delta: profitDelta.value, note: costIncomplete.value ? `${summary.value.uncosted_order_item_count || 0} 条订单明细成本待核，毛利暂不完整` : (operatingExpense.value > 0 ? `已扣房租工资等开销 ${compactMoney(operatingExpense.value)} · 不含工程` : '已扣全部开销 · 不含工程'), drill: { type: 'net_profit' }, fallbackRoute: '/admin/finance', tone: 'profit' },
   { label: '工程纯利', value: formatCurrency(engNetProfit.value), delta: engDelta.value, note: engNote.value, fallbackRoute: '/admin/engineering', tone: 'eng' },
-  { label: '待收尾款', value: formatCurrency(summary.value.pending_balance), note: `${summary.value.pending_balance_count || 0} 单未结清 · 点击查看欠款明细`, drill: { type: 'pending_balance' }, fallbackRoute: '/admin/orders?tab=pending_balance', tone: 'balance' },
   { label: '国补待回款', value: formatCurrency(summary.value.pending_subsidy), note: '点击查看核销与回款明细', drill: { type: 'pending_subsidy' }, fallbackRoute: '/admin/subsidy', tone: 'subsidy' }
 ])
 
@@ -87,11 +87,11 @@ function selectPeriod(value) {
   }
 }
 
-function updateMobileDate(index, value) {
-  const dates = [...customDates.value]
-  dates[index] = value
-  customDates.value = dates
-  if (dates[0] && dates[1] && dates[0] <= dates[1]) refresh()
+function applyRange(start, end) {
+  const today = new Date().toLocaleDateString('sv-SE')
+  period.value = start === today && end === today ? 'today' : 'custom'
+  customDates.value = [start, end]
+  refresh()
 }
 
 function refresh() { load(period.value, customDates.value) }
@@ -139,7 +139,9 @@ function currentPeriodBounds() {
 
 /** 趋势柱点击：按聚合粒度换算柱覆盖区间（clamp 到当前期间边界），钻取该区间订单明细 */
 function onTrendBarClick(item, granularityValue) {
-  const range = barDateRange(item, granularityValue, currentPeriodBounds())
+  const bounds = currentPeriodBounds()
+  if (period.value === 'today') bounds.start = bounds.start.slice(0, 7) + '-01'
+  const range = barDateRange(item, granularityValue, bounds)
   if (!range) return
   openDrill('trend_orders', { period: 'custom', start_date: range.start_date, end_date: range.end_date }, '/admin/orders')
 }
@@ -194,20 +196,12 @@ onMounted(refresh)
         <button class="refresh" :disabled="loading" aria-label="刷新看板" @click="refresh"><el-icon :class="{ spinning: loading }"><Refresh /></el-icon><span>刷新</span></button>
       </div>
     </header>
-    <MonthlyReports />
-
-    <div v-if="period === 'custom'" class="date-range">
-      <el-date-picker v-model="customDates" class="desktop-date" type="daterange" value-format="YYYY-MM-DD" range-separator="至" start-placeholder="开始日期" end-placeholder="结束日期" :clearable="false" @change="refresh" />
-      <div class="mobile-dates">
-        <input type="date" aria-label="开始日期" :value="customDates[0] || ''" @change="updateMobileDate(0, $event.target.value)" />
-        <span>至</span>
-        <input type="date" aria-label="结束日期" :value="customDates[1] || ''" @change="updateMobileDate(1, $event.target.value)" />
-      </div>
-      <span v-if="!customDates[0] || !customDates[1]" class="date-help">请选择完整日期范围</span>
-    </div>
-
+    <PeriodSelect class="date-range" :start="currentPeriodBounds()?.start" :end="currentPeriodBounds()?.end" @apply="applyRange" />
+    <p v-if="loading" role="status">正在加载经营数据…</p>
     <div v-if="error" class="error-banner" role="alert">{{ error }} <button @click="refresh">重试</button></div>
 
+    <template v-if="!loading && !error && updatedAt">
+    <p v-if="!orderCount && !summary.total_income && !summary.total_expense">本期暂无成交及收支记录</p>
     <section v-if="employeeOffboardingAlertsLoading || employeeOffboardingAlertsError || employeeOffboardingAlerts.length" class="offboarding-alert-panel" aria-label="员工离职后订单提醒">
       <div class="offboarding-alert-heading"><div><span class="alert-eyebrow">HR / ORDER FOLLOW-UP</span><h2>员工离职交接提醒</h2></div><span class="alert-count">{{ employeeOffboardingAlerts.length }} 条待处理</span></div>
       <div v-if="employeeOffboardingAlertsError" class="alert-error">{{ employeeOffboardingAlertsError }} <button @click="loadEmployeeOffboardingAlerts">重试</button></div>
@@ -233,7 +227,23 @@ onMounted(refresh)
       </button>
     </section>
 
-    <DashboardTrendChart :trend="summary.sales_trend || []" :title="`${periodLabel}销售趋势`" class="trend-section" @bar-click="onTrendBarClick" />
+    <DashboardDetails :summary="summary" :total-balance="totalBalance" @navigate="navigate" @drill="onDetailsDrill" />
+    <FollowupPanel class="followups" />
+    <section class="task-links" aria-label="待办事项">
+      <button @click="navigate('/admin/products/inventory-logs')">盘点进行中 {{ summary.active_counts }} · 本月完成 {{ summary.completed_counts }}</button>
+      <button @click="navigate('/admin/orders?tab=pending_balance')">未收尾款 {{ summary.pending_balance_count }} 单</button>
+      <button @click="navigate('/admin/orders?tab=pending_delivery')">待配送 {{ summary.pending_delivery }} 单</button>
+      <button @click="navigate('/admin/orders?tab=pending_install')">待安装 {{ summary.pending_install }} 单</button>
+      <button @click="navigate('/admin/finance')">账务核查</button>
+    </section>
+    <section v-if="period === 'today'" class="task-links">
+      <template v-if="monthSummary">
+        <button @click="openDrill('revenue', { period: 'month' }, '/admin/orders')">本月销售 {{ formatCurrency(monthSummary.today_revenue) }}</button>
+        <button @click="openDrill('net_profit', { period: 'month' }, '/admin/finance')">本月净利润 {{ monthSummary.cost_incomplete ? '待核算' : formatCurrency(monthSummary.net_profit) }}</button>
+      </template>
+      <span v-else role="alert">本月累计读取失败</span>
+    </section>
+    <DashboardTrendChart v-if="period !== 'today' || monthSummary" :trend="period === 'today' ? monthSummary.sales_trend : summary.sales_trend" :title="period === 'today' ? '本月销售趋势' : `${periodLabel}销售趋势`" class="trend-section" @bar-click="onTrendBarClick" />
 
     <DashboardImportantReminders
       :zero-cost-sale-count="summary.pending_zero_cost_sale_count || 0"
@@ -243,8 +253,8 @@ onMounted(refresh)
       @view-payroll="openEmployeePayroll"
     />
 
-    <DashboardDetails :summary="summary" :total-balance="totalBalance" @navigate="navigate" @drill="onDetailsDrill" />
-
+    </template>
+    <MonthlyReports />
     <DashboardDrillDownDrawer
       :visible="drawerState.visible"
       :type="drawerState.type"
@@ -257,6 +267,13 @@ onMounted(refresh)
 </template>
 
 <style scoped>
+.followups { padding: 18px; border-radius: 20px; background: white; margin: 16px 0; }
+.task-links { display: flex; flex-wrap: wrap; margin: 16px 0; gap: 10px; }
+.task-links button { background: #fff; border: 1px solid #eae8f5; border-radius: 14px; padding: 12px 16px; color: #403b66; min-height: 44px; text-align: left; }
+.task-links button:hover { background: #e9e4ff; }
+.dashboard .kpi strong { white-space: normal; overflow-wrap: anywhere; }
+.dashboard .kpi-note { white-space: normal; }
+
 .dashboard{padding:0 0 30px;color:#263449}.page-header{display:flex;justify-content:space-between;align-items:end;gap:24px;margin:3px 0 22px}.eyebrow{font-size:10px;font-weight:800;letter-spacing:.14em;color:#8898aa}.page-heading h1{margin:5px 0 3px;color:#172033;font-size:28px;font-weight:760;letter-spacing:-.04em}.page-heading p{margin:0;color:#8390a2;font-size:12px}.controls{display:flex;align-items:center;gap:10px}.periods{display:flex;gap:3px;padding:4px;background:#eef2f7;border-radius:10px}.periods button{border:0;border-radius:8px;padding:8px 12px;background:transparent;color:#66758a;font-size:12px;cursor:pointer;white-space:nowrap}.periods button.active{background:#fff;color:#635bff;box-shadow:0 1px 3px rgba(10,37,64,.1);font-weight:700}.refresh{display:flex;align-items:center;gap:5px;height:37px;padding:0 12px;background:#fff;border:1px solid #e3e8ee;border-radius:10px;color:#425466;font-size:12px;cursor:pointer;box-shadow:0 1px 2px rgba(10,37,64,.04)}.refresh:disabled{opacity:.6;cursor:wait}.spinning{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}.date-range{display:flex;align-items:center;gap:12px;margin:-6px 0 18px}.desktop-date{max-width:290px}.mobile-dates{display:none}.date-help{font-size:12px;color:#8793a5}.error-banner{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;margin-bottom:16px;border:1px solid #f5c7c7;background:#fff4f3;border-radius:10px;color:#bd4141;font-size:13px}.error-banner button{border:0;background:none;color:#b02f2f;font-weight:700;cursor:pointer}.kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(196px,1fr));gap:14px;margin-bottom:16px}.kpi{min-width:0;min-height:150px;display:flex;flex-direction:column;align-items:flex-start;gap:10px;text-align:left;padding:18px 20px;background:#fff;border:1px solid #e3e8ee;border-radius:12px;cursor:pointer;transition:transform .15s,border-color .15s,box-shadow .15s;box-shadow:0 1px 3px rgba(10,37,64,.06)}.kpi:hover{transform:translateY(-2px);border-color:#cfd7df;box-shadow:0 4px 12px rgba(10,37,64,.09)}.kpi-head{display:flex;align-items:center;gap:10px;width:100%}.kpi-badge{display:inline-flex;align-items:center;justify-content:center;flex:none;width:36px;height:36px;border-radius:10px;font-size:18px}.kpi .kpi-badge{background:#e8e9ff;color:#635bff}.kpi-label{flex:1;display:flex;justify-content:space-between;align-items:center;min-width:0;font-size:12px;font-weight:600;color:#64748b}.kpi-label .el-icon{opacity:.55}.kpi strong{display:block;flex:none;margin:0;color:#172033;font-size:26px;line-height:1.1;letter-spacing:-.04em;white-space:nowrap;font-variant-numeric:tabular-nums}.kpi-note{margin-top:auto;width:100%;color:#8a94a6;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media(max-width:1100px){.page-header{align-items:flex-start;flex-direction:column}.kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:767px){.dashboard{padding:3px 0 24px}.page-header{gap:15px;margin:0 0 16px}.page-heading h1{font-size:24px}.controls{width:100%}.periods{flex:1;min-width:0;overflow-x:auto}.periods button{padding:8px 10px;flex:1}.refresh{flex:none;padding:0 10px}.refresh span{display:none}.desktop-date{display:none}.mobile-dates{display:flex;align-items:center;gap:7px;width:100%}.mobile-dates input{min-width:0;flex:1;box-sizing:border-box;padding:8px 5px;border:1px solid #dce4ed;border-radius:8px;background:#fff;color:#435268;font-size:12px}.date-range{flex-wrap:wrap}.kpi-grid{gap:10px;margin-bottom:12px}.kpi{min-height:126px;padding:14px;border-radius:12px;gap:8px}.kpi-head{gap:8px}.kpi-badge{width:32px;height:32px;border-radius:9px;font-size:16px}.kpi strong{font-size:19px}.kpi-note{font-size:10px}.kpi-delta{height:18px;padding:0 7px;font-size:9px}}
@@ -279,6 +296,13 @@ onMounted(refresh)
 </style>
 
 <style scoped>
+.followups { padding: 18px; border-radius: 20px; background: white; margin: 16px 0; }
+.task-links { display: flex; flex-wrap: wrap; margin: 16px 0; gap: 10px; }
+.task-links button { background: #fff; border: 1px solid #eae8f5; border-radius: 14px; padding: 12px 16px; color: #403b66; min-height: 44px; text-align: left; }
+.task-links button:hover { background: #e9e4ff; }
+.dashboard .kpi strong { white-space: normal; overflow-wrap: anywhere; }
+.dashboard .kpi-note { white-space: normal; }
+
 .offboarding-alert-panel{margin-bottom:16px;padding:18px 20px;border:1px solid #f4c7c3;border-radius:12px;background:#fff;box-shadow:0 1px 3px rgba(10,37,64,.06)}.offboarding-alert-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}.alert-eyebrow{font-size:9px;font-weight:800;letter-spacing:.13em;color:#bf6657}.offboarding-alert-heading h2{margin:4px 0 0;color:#8f3026;font-size:16px}.alert-count{padding:6px 9px;border-radius:999px;background:#fde5e1;color:#a83b31;font-size:11px;font-weight:700}.offboarding-alert-list{display:grid;gap:8px}.offboarding-alert-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:16px;padding:11px 12px;border:1px solid #f2dfdc;border-radius:10px;background:#fbfcfe}.offboarding-alert-main{display:flex;align-items:center;gap:9px;min-width:0;flex-wrap:wrap}.offboarding-alert-main strong{color:#27354a;font-size:12px}.offboarding-alert-main>span{color:#607088;font-size:11px}.offboarding-alert-main small{flex-basis:100%;padding-left:2px;color:#8390a2;font-size:11px;white-space:normal}.offboarding-alert-money{display:flex;flex-direction:column;gap:3px;color:#8290a2;font-size:10px;white-space:nowrap}.offboarding-alert-money strong{color:#b44237}.offboarding-alert-actions{display:flex;gap:5px}.offboarding-alert-actions button{padding:7px 9px;border:1px solid #e3e9f0;border-radius:8px;background:white;color:#53657b;font-size:10px;font-weight:700;cursor:pointer}.offboarding-alert-actions .resolve-alert{border-color:#edc5bf;background:#fff6f4;color:#a63d32}.alert-error,.alert-loading{padding:9px 0;color:#a63d32;font-size:12px}.alert-error button{margin-left:8px;border:0;background:none;color:#a63d32;font-weight:700;cursor:pointer}
 @media(max-width:767px){.offboarding-alert-panel{padding:14px}.offboarding-alert-row{grid-template-columns:1fr;gap:9px}.offboarding-alert-actions button{flex:1}.offboarding-alert-money{flex-direction:row;gap:12px}}
 </style>

@@ -89,6 +89,8 @@ func InitDB() {
 		&models.InboundRecord{},
 		&models.PendingInbound{},
 		&models.PendingStocktake{},
+		&models.Followup{}, &models.FollowupEvent{}, &models.FollowupRule{},
+		&models.Reconciliation{}, &models.ReconciliationMonth{},
 		&models.StocktakeBatch{},
 		&models.StocktakeBatchItem{},
 		&models.StocktakeRecord{},

@@ -159,6 +159,9 @@ export const BREAKDOWN_TYPES = {
   }
 }
 
+BREAKDOWN_TYPES.customer_receipts = { ...BREAKDOWN_TYPES.account_logs, title: '客户净实收明细', amountLabel: '净实收' }
+BREAKDOWN_TYPES.cash_flow = { ...BREAKDOWN_TYPES.account_logs, title: '资金净流量明细', amountLabel: '现金净流量' }
+
 /** 净利润公式视图类型常量（抽屉内部视图，非后端明细类型） */
 export const NET_PROFIT_VIEW_TYPE = 'net_profit'
 

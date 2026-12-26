@@ -1,5 +1,7 @@
 <script setup>
+import MonthlyReconciliation from '../components/bookkeeping/MonthlyReconciliation.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ArrowRight, Management, Plus, Switch } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import * as echarts from 'echarts/core'
@@ -18,8 +20,13 @@ import {
 } from '../api/finance'
 import { formatMoney, formatDateTime } from '../utils/format'
 import DashboardDrillDownDrawer from '../components/dashboard/DashboardDrillDownDrawer.vue'
+import OrderDetailDrawer from '../components/finance/OrderDetailDrawer.vue'
 
 // ---------- 资金工作台聚合数据 ----------
+const route = useRoute()
+const router = useRouter()
+const activeTab = ref(route.query.tab === 'sales' ? 'sales' : 'funds')
+
 const currentMonth = () => {
   const now = new Date()
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
@@ -36,9 +43,11 @@ const fetchWorkspace = async () => {
     const res = await fetchFinanceWorkspace({ month })
     if (res.data.code === 200) {
       ws.value = res.data.data
+    } else {
+      ElMessage.error(res.data.msg || '资金工作台数据加载失败')
     }
-  } catch {
-    // 静默失败，卡片显示占位
+  } catch (error) {
+    ElMessage.error(error.response?.data?.msg || '资金工作台数据加载失败，请稍后重试')
   } finally {
     wsLoading.value = false
   }
@@ -53,6 +62,18 @@ const salesCumulative = ref(false) // 累计模式
 const salesFilterEmp = ref(null) // 员工筛选：employee_id 或 'none'(未分配)
 const salesFilterCat = ref(null) // 品类筛选：category_id 或 'none'(未分类)
 
+function shiftSalesMonth(delta) {
+  salesCumulative.value = false
+  const [y, m] = (salesMonth.value || currentMonth()).split('-').map(Number)
+  const d = new Date(y, m - 1 + delta, 1)
+  salesMonth.value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+}
+
+function resetSalesToCurrentMonth() {
+  salesCumulative.value = false
+  salesMonth.value = currentMonth()
+}
+
 const fetchSalesAnalysis = async () => {
   salesLoading.value = true
   try {
@@ -60,9 +81,11 @@ const fetchSalesAnalysis = async () => {
     const res = await fetchFinanceSalesAnalysis({ month })
     if (res.data.code === 200) {
       sales.value = res.data.data
+    } else {
+      ElMessage.error(res.data.msg || '销售分析数据加载失败')
     }
-  } catch {
-    // 静默失败
+  } catch (error) {
+    ElMessage.error(error.response?.data?.msg || '销售分析数据加载失败，请稍后重试')
   } finally {
     salesLoading.value = false
   }
@@ -372,6 +395,14 @@ const renderCharts = () => {
   }
 }
 watch([sales, salesMetric, salesFilterEmp, salesFilterCat], () => nextTick(renderCharts))
+watch(activeTab, (tab) => {
+  if (tab === 'sales') {
+    nextTick(() => {
+      renderCharts()
+      handleChartResize()
+    })
+  }
+})
 // 页签切换：隐藏容器里初始化的图表尺寸为 0，切到可见后必须 resize
 const salesTab = ref('heat')
 watch(salesTab, () => nextTick(() => { renderCharts(); handleChartResize() }))
@@ -459,10 +490,11 @@ const openDrill = (type, label, extraParams = {}) => {
 }
 
 // ---------- 流水明细抽屉（点击账户时复用财务流水接口） ----------
-const flowsDrawer = reactive({ visible: false, title: '', loading: false, rows: [], total: 0 })
+const flowsDrawer = reactive({ visible: false, title: '', accountId: null, loading: false, rows: [], total: 0 })
 const openFlows = async (title, params) => {
   flowsDrawer.visible = true
   flowsDrawer.title = title
+  flowsDrawer.accountId = params.account_id || null
   flowsDrawer.loading = true
   try {
     const res = await fetchFinanceLogs({ page_size: 20, ...params })
@@ -477,6 +509,15 @@ const openFlows = async (title, params) => {
   }
 }
 const openAccountFlows = (account) => openFlows(`${account.name} · 最近流水`, { account_id: account.id })
+const openTransferForAccount = (account) => {
+  if (account.id === 3) return ElMessage.warning('公户资金冻结，不允许作为划拨转出方')
+  Object.assign(transferForm, { from_account_id: account.id, to_account_id: null, amount: 0, remark: '' })
+  transferDialogVisible.value = true
+}
+const jumpToBookkeepingAccount = (accountId) => {
+  flowsDrawer.visible = false
+  router.push({ path: '/admin/bookkeeping', query: accountId ? { account_id: accountId } : {} })
+}
 
 // ---------- 账户操作（既有功能区保留） ----------
 const accountDialogVisible = ref(false)
@@ -491,6 +532,14 @@ const accountForm = reactive({ name: '', balance: 0 })
 const transferForm = reactive({ from_account_id: null, to_account_id: null, amount: 0, remark: '' })
 const calibrateForm = reactive({ accountId: null, accountName: '', currentBalance: 0, realBalance: 0, remark: '' })
 const calibrateDiff = computed(() => calibrateForm.realBalance - calibrateForm.currentBalance)
+const orderTrace = reactive({ visible: false, orderNo: '', orderId: 0 })
+function openOrderTrace(row) {
+  const orderNo = row?.order_no || row?.related_no
+  if (!orderNo || !row.order_id) return
+  orderTrace.orderId = row.order_id
+  orderTrace.orderNo = orderNo
+  orderTrace.visible = true
+}
 
 async function refreshAll() { await Promise.all([fetchWorkspace(), fetchSalesAnalysis()]) }
 function openCalibrate(account) {
@@ -528,6 +577,12 @@ onMounted(refreshAll)
         <p>{{ todayLabel }} · 本月已记账 <b class="hl">{{ ws?.month?.booked_count ?? '—' }}</b> 笔</p>
       </div>
       <div class="header-actions">
+        <el-radio-group v-model="activeTab" class="workspace-tab-switch">
+          <el-radio-button value="operations">经营收支</el-radio-button>
+          <el-radio-button value="funds">账户与待办</el-radio-button>
+          <el-radio-button value="sales">销售分析</el-radio-button>
+          <el-radio-button value="review">月度对账</el-radio-button>
+        </el-radio-group>
         <el-button type="primary" :icon="Plus" round @click="$router.push('/admin/bookkeeping')">记一笔</el-button>
         <el-button round @click="$router.push('/admin/subsidy')">核销国补</el-button>
         <el-button round @click="$router.push('/admin/orders')">记尾款</el-button>
@@ -543,6 +598,7 @@ onMounted(refreshAll)
       </div>
     </header>
 
+    <template v-if="activeTab === 'funds'">
     <!-- 异常横幅 -->
     <el-alert
       v-for="alert in visibleAlerts"
@@ -571,11 +627,18 @@ onMounted(refreshAll)
             </div>
           </div>
           <div class="funds-list">
-            <div v-for="(account, idx) in accounts" :key="account.id" class="funds-account" @click="openAccountFlows(account)">
-              <span class="funds-dot" :style="{ background: accountColors[idx % accountColors.length] }"></span>
-              <span class="funds-account-name">{{ account.name }}</span>
-              <b>{{ money(account.balance) }}</b>
-              <el-icon class="funds-account-go"><ArrowRight /></el-icon>
+            <div v-for="(account, idx) in accounts" :key="account.id" class="funds-account">
+              <div class="funds-account-main" @click="openAccountFlows(account)">
+                <span class="funds-dot" :style="{ background: accountColors[idx % accountColors.length] }"></span>
+                <span class="funds-account-name">{{ account.name }}</span>
+                <el-tag v-if="account.id === 3" size="small" type="warning" effect="plain">冻结</el-tag>
+                <b>{{ money(account.balance) }}</b>
+              </div>
+              <div class="funds-account-actions">
+                <el-button link type="primary" size="small" @click="openAccountFlows(account)">流水</el-button>
+                <el-button v-if="account.id !== 3" link type="primary" size="small" @click="openTransferForAccount(account)">划拨</el-button>
+                <el-button v-if="account.id !== 3" link type="warning" size="small" @click="openCalibrate(account)">校准</el-button>
+              </div>
             </div>
           </div>
         </div>
@@ -594,6 +657,8 @@ onMounted(refreshAll)
       </el-card>
     </div>
 
+    </template>
+    <template v-else-if="activeTab === 'operations'">
     <!-- 本月经营概况：全部指标可点击下钻明细 -->
     <el-card shadow="never" class="ws-card" v-loading="wsLoading">
       <div class="month-head">
@@ -630,45 +695,20 @@ onMounted(refreshAll)
       </div>
       <div v-if="monthData.uncosted_order_item_count > 0" class="ws-warn">* 本期有 {{ monthData.uncosted_order_item_count }} 个商品未录成本，毛利可能偏高</div>
     </el-card>
+    </template>
 
-    <!-- 最近流水 -->
-    <el-card shadow="never" class="ws-card" v-loading="wsLoading">
-      <div class="month-head">
-        <div class="ws-card-title">最近流水<small class="sales-title-note">资金账户最新 10 笔 · 点单笔看该账户全部流水</small></div>
-        <el-button link type="primary" @click="$router.push('/admin/bookkeeping')">记一笔 / 全部流水</el-button>
-      </div>
-      <div class="flow-rows">
-        <div
-          v-for="flow in recentFlows"
-          :key="flow.id"
-          class="flow-row"
-          :title="flow.remark || flow.related_no || ''"
-          @click="openFlows(`${flow.account_name} · 最近流水`, { account_id: flow.account_id })"
-        >
-          <span class="flow-time">{{ formatTime(flow.created_at) }}</span>
-          <span class="flow-account">{{ flow.account_name }}</span>
-          <span class="flow-cat">{{ flow.category }}</span>
-          <b class="flow-amount" :class="flow.flow_type === 1 ? 'pos' : 'neg'">{{ flow.flow_type === 1 ? '+' : '-' }}{{ money(flow.amount) }}</b>
-        </div>
-        <div v-if="!recentFlows.length" class="sales-empty">暂无流水</div>
-      </div>
-    </el-card>
-
-    <!-- 销售分析：员工/品类/商品/支付方式 -->
-    <el-card shadow="never" class="ws-card" v-loading="salesLoading">
+    <MonthlyReconciliation v-else-if="activeTab === 'review'" />
+    <!-- 销售分析：独立 Tab，不再与资金概况混在同一长页 -->
+    <el-card v-else shadow="never" class="ws-card" v-loading="salesLoading">
       <div class="month-head sales-head">
         <div class="ws-card-title">销售分析<small class="sales-title-note">商品口径 · 点击员工或品类行可筛选下方明细</small></div>
         <div class="sales-toolbar">
-          <el-date-picker
-            v-if="!salesCumulative"
-            v-model="salesMonth"
-            type="month"
-            format="YYYY年M月"
-            value-format="YYYY-MM"
-            :clearable="false"
-            size="small"
-            class="sales-month-picker"
-          />
+          <div v-if="!salesCumulative" class="sales-month-stepper">
+            <button type="button" class="month-step-btn" title="上个月" @click="shiftSalesMonth(-1)">‹</button>
+            <input v-model="salesMonth" type="month" class="sales-month-input" aria-label="选择月份" />
+            <button type="button" class="month-step-btn" title="下个月" @click="shiftSalesMonth(1)">›</button>
+            <button v-if="salesMonth !== currentMonth()" type="button" class="month-today-btn" @click="resetSalesToCurrentMonth">本月</button>
+          </div>
           <el-button size="small" :type="salesCumulative ? 'primary' : 'default'" :plain="!salesCumulative" @click="salesCumulative = !salesCumulative">累计</el-button>
           <el-divider direction="vertical" />
           <el-radio-group v-model="salesMetric" size="small">
@@ -787,7 +827,11 @@ onMounted(refreshAll)
     </el-card>
 
     <!-- 流水明细抽屉 -->
-    <el-drawer v-model="flowsDrawer.visible" :title="flowsDrawer.title" size="480px" class="finance-flow-drawer">
+    <el-drawer v-model="flowsDrawer.visible" :title="flowsDrawer.title" size="500px" class="finance-flow-drawer">
+      <div class="drawer-toolbar">
+        <span>仅展示最近 20 笔</span>
+        <el-button type="primary" link @click="jumpToBookkeepingAccount(flowsDrawer.accountId)">去记账页查看全部 / 筛选 →</el-button>
+      </div>
       <el-table :data="flowsDrawer.rows" v-loading="flowsDrawer.loading" size="small" style="width: 100%">
         <el-table-column label="时间" width="100">
           <template #default="{ row }"><span class="muted-cell">{{ formatTime(row.created_at) }}</span></template>
@@ -798,10 +842,25 @@ onMounted(refreshAll)
         <el-table-column prop="category" label="分类" min-width="90" show-overflow-tooltip />
         <el-table-column label="金额" align="right" width="120">
           <template #default="{ row }">
-            <b :class="row.flow_type === 1 ? 'pos' : 'neg'">{{ row.flow_type === 1 ? '+' : '-' }}{{ money(row.amount) }}</b>
+            <button
+              v-if="row.order_id"
+              type="button"
+              class="flow-amount-trace"
+              :class="row.flow_type === 1 ? 'pos' : 'neg'"
+              title="点击追溯详细订单"
+              @click="openOrderTrace(row)"
+            >
+              {{ row.flow_type === 1 ? '+' : '-' }}{{ money(row.amount) }}
+            </button>
+            <b v-else :class="row.flow_type === 1 ? 'pos' : 'neg'">{{ row.flow_type === 1 ? '+' : '-' }}{{ money(row.amount) }}</b>
           </template>
         </el-table-column>
-        <el-table-column prop="related_no" label="单号" min-width="120" show-overflow-tooltip />
+        <el-table-column prop="related_no" label="单号" min-width="120" show-overflow-tooltip>
+          <template #default="{ row }">
+            <button v-if="row.order_id" type="button" class="flow-order-link" @click="openOrderTrace(row)">{{ row.related_no }}</button>
+            <span v-else class="muted-cell">{{ row.related_no || '-' }}</span>
+          </template>
+        </el-table-column>
       </el-table>
     </el-drawer>
 
@@ -824,6 +883,7 @@ onMounted(refreshAll)
       :params="drill.params"
       @close="drill.visible = false"
     />
+    <OrderDetailDrawer v-model:visible="orderTrace.visible" :order-id="orderTrace.orderId" :order-no="orderTrace.orderNo" />
 
     <el-dialog v-model="accountDialogVisible" title="新增资金账户" width="440px" destroy-on-close><el-form ref="accountFormRef" :model="accountForm" label-width="92px"><el-form-item label="账户名称" prop="name" :rules="[{ required: true, message: '请输入账户名称' }]"><el-input v-model="accountForm.name" placeholder="例如：支付宝、对公账户、备用金" /></el-form-item><el-form-item label="初始余额"><el-input-number v-model="accountForm.balance" :min="0" :precision="2" class="full-width" /></el-form-item></el-form><template #footer><el-button @click="accountDialogVisible = false">取消</el-button><el-button type="primary" :loading="submitting" @click="createAccount">创建账户</el-button></template></el-dialog>
     <el-dialog v-model="transferDialogVisible" title="账户资金划拨" width="500px" destroy-on-close><el-alert title="划拨只移动账户间资金，不计入收入或支出。" type="info" :closable="false" show-icon class="dialog-alert" /><el-form ref="transferFormRef" :model="transferForm" label-width="92px"><el-form-item label="转出账户" prop="from_account_id" :rules="[{ required: true, message: '请选择转出账户' }]"><el-select v-model="transferForm.from_account_id" class="full-width"><el-option v-for="account in accounts" :key="account.id" :label="`${account.name}（${formatMoney(account.balance || 0)}）${account.id === 3 ? ' · 冻结不可转出' : ''}`" :value="account.id" :disabled="account.id === 3" /></el-select></el-form-item><el-form-item label="转入账户" prop="to_account_id" :rules="[{ required: true, message: '请选择转入账户' }]"><el-select v-model="transferForm.to_account_id" class="full-width"><el-option v-for="account in accounts" :key="account.id" :label="`${account.name}${account.id === 3 ? '（会产生内部流转流水）' : ''}`" :value="account.id" /></el-select></el-form-item><el-form-item label="划拨金额" prop="amount" :rules="[{ required: true, message: '请输入划拨金额' }]"><el-input-number v-model="transferForm.amount" :min="0.01" :precision="2" class="full-width" /></el-form-item><el-form-item label="备注"><el-input v-model="transferForm.remark" placeholder="例如：补充备用金" /></el-form-item></el-form><template #footer><el-button @click="transferDialogVisible = false">取消</el-button><el-button type="primary" :loading="submitting" @click="transferFunds">确认划拨</el-button></template></el-dialog>
@@ -839,6 +899,10 @@ onMounted(refreshAll)
 .finance-header p { margin: 0; color: #64748b; font-size: 13px; }
 .finance-header p .hl { color: #635bff; }
 .header-actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+@media (max-width: 620px) {
+  .workspace-tab-switch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; gap: 6px; }
+  .workspace-tab-switch :deep(.el-radio-button__inner) { width: 100%; min-height: 44px; border-radius: 10px; border: 1px solid #deddeb; }
+}
 .ws-alert { border-radius: 12px; }
 
 /* 卡片统一语言：白底大圆角、发丝边框、柔和悬浮投影、标题渐变竖条 */
@@ -865,12 +929,24 @@ onMounted(refreshAll)
 .funds-total { color: #64748b; font-size: 13px; }
 .funds-total b { color: #334155; }
 .funds-list { display: grid; gap: 8px; }
-.funds-account { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border: 1px solid #eef1f7; border-radius: 12px; background: #fafbfe; cursor: pointer; transition: all .15s; }
-.funds-account:hover { background: #eef0ff; border-color: #dcdaff; transform: translateY(-1px); }
+.funds-account { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; border: 1px solid #eef1f7; border-radius: 12px; background: #fafbfe; transition: all .15s; }
+.funds-account:hover { background: #eef0ff; border-color: #dcdaff; }
+.funds-account-main { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; cursor: pointer; }
 .funds-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
-.funds-account-name { flex: 1; font-weight: 700; color: #334155; }
-.funds-account b { font-variant-numeric: tabular-nums; color: #0f172a; }
-.funds-account-go { color: #cbd5e1; }
+.funds-account-name { flex: 1; font-weight: 700; color: #334155; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.funds-account-main b { font-variant-numeric: tabular-nums; color: #0f172a; }
+.funds-account-actions { display: flex; align-items: center; gap: 2px; flex-none: 0; }
+.drawer-toolbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; color: #64748b; font-size: 12px; }
+.flow-amount-trace { padding: 0; border: 0; border-bottom: 1px dashed currentColor; background: transparent; font-weight: 800; font-size: inherit; font-variant-numeric: tabular-nums; cursor: pointer; }
+.flow-amount-trace:hover { border-bottom-style: solid; opacity: .82; }
+.flow-order-link { padding: 0; border: 0; background: transparent; color: #4b44c8; font-size: 12px; font-weight: 600; cursor: pointer; }
+.flow-order-link:hover { text-decoration: underline; }
+.sales-month-stepper { display: inline-flex; align-items: center; gap: 4px; }
+.month-step-btn, .month-today-btn { height: 26px; padding: 0 8px; border: 1px solid #dcdfe6; border-radius: 6px; background: #fff; color: #475569; font-size: 13px; font-weight: 700; cursor: pointer; line-height: 1; }
+.month-step-btn:hover, .month-today-btn:hover { border-color: #635bff; color: #635bff; }
+.month-today-btn { font-size: 11.5px; }
+.sales-month-input { height: 26px; padding: 0 8px; border: 1px solid #dcdfe6; border-radius: 6px; background: #fff; color: #0f172a; font-size: 12px; font-family: inherit; }
+.sales-month-input:focus { outline: none; border-color: #635bff; }
 
 .todo-rows { display: grid; gap: 8px; }
 .todo-row { display: grid; grid-template-columns: 1fr 64px minmax(96px, auto) 24px; align-items: center; gap: 12px; padding: 13px 14px; border: 1px solid #eef1f7; border-radius: 12px; background: #fafbfe; cursor: pointer; transition: all .15s; }
@@ -968,9 +1044,10 @@ onMounted(refreshAll)
   .header-actions :deep(.el-button) { margin-left: 0; }
   .header-actions :deep(.el-dropdown) { flex: 1; }
   .header-actions :deep(.el-dropdown .el-button) { width: 100%; }
-  /* 钱在哪：可用资金大字收缩，账户行贴边 */
+  /* 钱在哪：可用资金大字收缩，账户行上下排布操作钮 */
   .funds-available { font-size: 28px; }
-  .funds-account { padding: 10px 12px; }
+  .funds-account { flex-direction: column; align-items: stretch; gap: 6px; padding: 10px 12px; }
+  .funds-account-actions { justify-content: flex-end; border-top: 1px dashed #eef1f7; padding-top: 4px; }
   /* 待我处理：名称+去处理一行，数量金额第二行，"去处理"不换行不挤压金额 */
   .todo-row { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "label label go" "count amount go"; row-gap: 3px; padding: 11px 12px; }
   .todo-label { grid-area: label; min-width: 0; }

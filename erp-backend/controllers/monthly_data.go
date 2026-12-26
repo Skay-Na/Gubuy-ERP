@@ -250,13 +250,39 @@ func readMonth(tx *gorm.DB, start time.Time) (*monthData, error) {
 			rankAdd(team, names[id], 0, 0, 0)
 		}
 	}
+	var contacts []models.FollowupEvent
+	if err := tx.Where("kind=? AND created_at >= ? AND created_at < ?", "联系", start, end).Order("id").Find(&contacts).Error; err != nil {
+		return nil, err
+	}
+	contactCounts := map[string]int{}
+	conversions := map[string]map[uint]bool{}
+	for _, contact := range contacts {
+		name := names[contact.OwnerID]
+		if name == "" {
+			name = fmt.Sprintf("历史员工 %d", contact.OwnerID)
+		}
+		rankAdd(team, name, 0, 0, 0)
+		contactCounts[name]++
+		if contact.LinkedOrderID != nil {
+			var count int64
+			if err := tx.Model(&models.Order{}).Where("id=? AND order_status=1", *contact.LinkedOrderID).Count(&count).Error; err != nil {
+				return nil, err
+			}
+			if count > 0 {
+				if conversions[name] == nil {
+					conversions[name] = map[uint]bool{}
+				}
+				conversions[name][*contact.LinkedOrderID] = true
+			}
+		}
+	}
 	for _, r := range ranked(team) {
 		var salary, commission any = "未纳入", "未纳入"
 		if w, ok := wages[r.Key]; ok {
 			salary = w.FinalSalary
 			commission = w.TotalCommission
 		}
-		people.add(r.Key, r.Qty, workspaceRound(r.Value), "暂无可核实来源", byName[r.Key][0], byName[r.Key][1], salary, commission)
+		people.add(r.Key, r.Qty, workspaceRound(r.Value), fmt.Sprintf("%d 次联系 · %d 笔关联成交", contactCounts[r.Key], len(conversions[r.Key])), byName[r.Key][0], byName[r.Key][1], salary, commission)
 	}
 	return d, nil
 }

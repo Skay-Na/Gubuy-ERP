@@ -178,6 +178,13 @@ func CreateStocktakeBatch(c *gin.Context) {
 	}
 
 	err = config.DB.Transaction(func(tx *gorm.DB) error {
+		var active int64
+		if err := tx.Model(&models.StocktakeBatch{}).Where("status=?", "in_progress").Count(&active).Error; err != nil {
+			return err
+		}
+		if active > 0 {
+			return errStocktakeBatchNotActive
+		}
 		if err := tx.Create(&batch).Error; err != nil {
 			return err
 		}
@@ -186,6 +193,10 @@ func CreateStocktakeBatch(c *gin.Context) {
 		}
 		return tx.Create(&items).Error
 	})
+	if errors.Is(err, errStocktakeBatchNotActive) {
+		c.JSON(409, gin.H{"code": 409, "msg": "已有进行中的盘点任务"})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "创建盘库单失败"})
 		return
@@ -330,10 +341,17 @@ func TerminateStocktakeBatch(c *gin.Context) {
 		if batch.Status != "in_progress" {
 			return errStocktakeBatchNotActive
 		}
+		if isMonthEnd(batch) {
+			return errStocktakeBatchHasInventoryEffects
+		}
 		return tx.Model(&batch).Update("status", "terminated").Error
 	})
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"code": 404, "msg": "盘库单不存在"})
+		return
+	}
+	if errors.Is(err, errStocktakeBatchHasInventoryEffects) {
+		c.JSON(http.StatusConflict, gin.H{"code": 409, "msg": "月末盘点须完成审核或复盘"})
 		return
 	}
 	if errors.Is(err, errStocktakeBatchNotActive) {
@@ -370,6 +388,9 @@ func DeleteStocktakeBatch(c *gin.Context) {
 			return err
 		}
 
+		if isMonthEnd(batch) {
+			return errStocktakeBatchHasInventoryEffects
+		}
 		var affectedItems int64
 		if err := tx.Model(&models.StocktakeBatchItem{}).
 			Where("batch_id = ? AND status IN ?", batch.ID, []string{"applied", "pending_review", "approved"}).
@@ -541,6 +562,9 @@ func UpdateStocktakeBatchItems(c *gin.Context) {
 				return err
 			}
 		}
+		if isMonthEnd(current) {
+			return nil
+		}
 		return tx.Model(&models.StocktakeBatch{}).Where("id = ?", batch.ID).
 			Update("stocktake_type", req.StocktakeType).Error
 	})
@@ -652,7 +676,7 @@ func submitStocktakeBatchItem(batch models.StocktakeBatch, itemID uint) stocktak
 		return result
 	}
 	difference := *item.ActualStock - item.ExpectedStock
-	if difference != 0 && strings.TrimSpace(item.Remark) == "" {
+	if !isMonthEnd(currentBatch) && difference != 0 && strings.TrimSpace(item.Remark) == "" {
 		tx.Rollback()
 		result.Status = "error"
 		result.Message = "数量有差异，请填写差异说明"
@@ -689,7 +713,14 @@ func submitStocktakeBatchItem(batch models.StocktakeBatch, itemID uint) stocktak
 	if batch.WarehouseType == 2 {
 		currentStock = product.StoreStock
 	}
-	if currentStock != item.ExpectedStock {
+	changed, err := countSnapshotChanged(tx, item)
+	if err != nil {
+		tx.Rollback()
+		result.Status = "error"
+		result.Message = "核对库存快照失败"
+		return result
+	}
+	if currentStock != item.ExpectedStock || changed {
 		item.Status = "conflict"
 		if err := tx.Save(&item).Error; err != nil {
 			tx.Rollback()
@@ -707,6 +738,21 @@ func submitStocktakeBatchItem(batch models.StocktakeBatch, itemID uint) stocktak
 		return result
 	}
 
+	if isMonthEnd(currentBatch) {
+		if err := queueCountReview(tx, currentBatch, &item); err != nil {
+			tx.Rollback()
+			result.Status = "error"
+			result.Message = "保存审核申请失败"
+			return result
+		}
+		if err := tx.Commit().Error; err != nil {
+			result.Status = "error"
+			result.Message = "提交审核失败"
+			return result
+		}
+		result.Status = item.Status
+		return result
+	}
 	stocktakeType := batch.StocktakeType
 	if stocktakeType == 0 {
 		stocktakeType = 1
@@ -824,6 +870,13 @@ func RefreshStocktakeBatchItem(c *gin.Context) {
 	item.Difference = 0
 	item.PendingStocktakeID = nil
 	item.Status = "uncounted"
+	if isMonthEnd(batch) {
+		if err := captureCountSnapshot(tx, &item); err != nil {
+			tx.Rollback()
+			c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "刷新库存快照失败"})
+			return
+		}
+	}
 	if err := tx.Save(&item).Error; err != nil {
 		tx.Rollback()
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "刷新盘点快照失败"})
@@ -851,6 +904,13 @@ func ownedStocktakeBatch(c *gin.Context, withItems bool) (models.StocktakeBatch,
 	if err := query.First(&batch, c.Param("id")).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"code": 404, "msg": "盘库单不存在"})
 		return models.StocktakeBatch{}, false
+	}
+	if isMonthEnd(batch) {
+		for i := range batch.Items {
+			if batch.Items[i].Status != "approved" {
+				batch.Items[i].Difference = 0
+			}
+		}
 	}
 	return batch, true
 }
@@ -919,11 +979,15 @@ func updateStocktakeBatchItemReview(tx *gorm.DB, pending models.PendingStocktake
 		return nil
 	}
 	var item models.StocktakeBatchItem
-	if err := tx.Select("id", "batch_id").First(&item, *pending.StocktakeBatchItemID).Error; err != nil {
+	if err := tx.Select("id", "batch_id", "snapshot_at").First(&item, *pending.StocktakeBatchItemID).Error; err != nil {
 		return err
 	}
 	updates := map[string]interface{}{
 		"status": status, "difference": pending.Difference,
+	}
+	if status == "rejected" && item.SnapshotAt != nil {
+		status = "conflict"
+		updates["status"] = status
 	}
 	if status == "conflict" {
 		updates["pending_stocktake_id"] = nil

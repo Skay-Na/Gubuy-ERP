@@ -271,6 +271,11 @@ func DeleteEmployee(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"code": 409, "msg": "离职交接中的员工需保留档案，不能删除"})
 		return
 	}
+	var assigned int64
+	if err := config.DB.Model(&models.Followup{}).Where("owner_id=? AND stage NOT IN ?", employee.ID, []string{"完成", "不再需要"}).Count(&assigned).Error; err != nil || assigned > 0 {
+		c.JSON(http.StatusConflict, gin.H{"code": 409, "msg": "请先交接客户跟进档案"})
+		return
+	}
 	if err := config.DB.Delete(&models.Employee{}, id).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"code": 500,
@@ -824,9 +829,12 @@ func GetEmployeeMeStats(c *gin.Context) {
 
 	// 2. 统计今日正常订单
 	var orders []models.Order
-	config.DB.Preload("OrderItems").
+	if err := config.DB.Preload("OrderItems").
 		Where("employee_id = ? AND order_status = 1 AND DATE(created_at) = ?", id, today).
-		Find(&orders)
+		Find(&orders).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "读取个人业绩失败"})
+		return
+	}
 
 	stats.OrderCount = int64(len(orders))
 	for _, order := range orders {

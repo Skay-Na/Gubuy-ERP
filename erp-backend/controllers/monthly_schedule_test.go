@@ -36,7 +36,7 @@ func TestMonthlyTickArchive(t *testing.T) {
 	require.NoError(t, err)
 	sql.SetMaxOpenConns(1)
 	defer sql.Close()
-	require.NoError(t, db.AutoMigrate(&models.MonthlyReport{}, &models.MonthlyReportView{}, &models.Account{}, &models.Employee{}, &models.EmployeeOffboarding{}, &models.DailyAttendance{}, &models.MonthlyAttendance{}, &models.Product{}, &models.Order{}, &models.OrderItem{}, &models.StocktakeBatch{}, &models.StocktakeBatchItem{}, &models.StocktakeRecord{}, &models.FinancialLog{}, &models.InventoryLog{}))
+	require.NoError(t, db.AutoMigrate(&models.FollowupEvent{}, &models.MonthlyReport{}, &models.MonthlyReportView{}, &models.Account{}, &models.Employee{}, &models.EmployeeOffboarding{}, &models.DailyAttendance{}, &models.MonthlyAttendance{}, &models.Product{}, &models.Order{}, &models.OrderItem{}, &models.StocktakeBatch{}, &models.StocktakeBatchItem{}, &models.StocktakeRecord{}, &models.FinancialLog{}, &models.InventoryLog{}))
 	t.Setenv("ERP_MONTHLY_TIME", "08:00")
 	at := time.Date(2027, 1, 1, 8, 0, 0, 0, reportZone)
 	require.NoError(t, monthTick(db, at.Add(-time.Second)))

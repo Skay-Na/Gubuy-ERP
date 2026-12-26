@@ -245,19 +245,19 @@ type Order struct {
 	// 指针类型保证未传时落库为 NULL（MySQL 唯一索引允许多个 NULL），历史数据无需迁移。
 	ClientRequestID *string `gorm:"type:varchar(64);uniqueIndex:uniq_orders_client_request_id;comment:客户端幂等键(防重复开单)" json:"client_request_id,omitempty"`
 	// 新增：关联账户
-	AccountID         *uint       `gorm:"index;comment:收款账户ID" json:"account_id"`
-	Account           *Account    `gorm:"foreignKey:AccountID" json:"account,omitempty"`
-	OrderItems        []OrderItem `gorm:"foreignKey:OrderID" json:"order_items"`
-	EmployeeID        *uint       `gorm:"index;comment:开单员工ID" json:"employee_id"`
-	Employee          *Employee   `gorm:"foreignKey:EmployeeID" json:"employee,omitempty"`
+	AccountID  *uint       `gorm:"index;comment:收款账户ID" json:"account_id"`
+	Account    *Account    `gorm:"foreignKey:AccountID" json:"account,omitempty"`
+	OrderItems []OrderItem `gorm:"foreignKey:OrderID" json:"order_items"`
+	EmployeeID *uint       `gorm:"index;comment:开单员工ID" json:"employee_id"`
+	Employee   *Employee   `gorm:"foreignKey:EmployeeID" json:"employee,omitempty"`
 	// 实际登记人：老板客订单归属 BOSS001 后，业绩不占录单员工，但员工端「我的订单」
 	// 仍需按登记人查回自己录的老板客单，因此重映射时在此保留原录单员工ID。
-	RegisteredByID *uint      `gorm:"index;comment:实际登记员工ID(老板客单归属BOSS001时记录原录单人)" json:"registered_by_id"`
-	RegisteredBy   *Employee  `gorm:"foreignKey:RegisteredByID" json:"registered_by,omitempty"`
-	ReferrerName      string      `gorm:"type:varchar(100);comment:推荐人姓名" json:"referrer_name"`
-	ReferralFee       float64     `gorm:"type:decimal(10,2);not null;default:0;comment:第三方带单提成金额" json:"referral_fee"`
-	IsReferralFeePaid bool        `gorm:"not null;default:false;comment:推荐提成是否已发" json:"is_referral_fee_paid"`
-	CommissionAmount  float64     `gorm:"type:decimal(10,2);not null;default:0;comment:业务提成金额" json:"commission_amount"`
+	RegisteredByID    *uint     `gorm:"index;comment:实际登记员工ID(老板客单归属BOSS001时记录原录单人)" json:"registered_by_id"`
+	RegisteredBy      *Employee `gorm:"foreignKey:RegisteredByID" json:"registered_by,omitempty"`
+	ReferrerName      string    `gorm:"type:varchar(100);comment:推荐人姓名" json:"referrer_name"`
+	ReferralFee       float64   `gorm:"type:decimal(10,2);not null;default:0;comment:第三方带单提成金额" json:"referral_fee"`
+	IsReferralFeePaid bool      `gorm:"not null;default:false;comment:推荐提成是否已发" json:"is_referral_fee_paid"`
+	CommissionAmount  float64   `gorm:"type:decimal(10,2);not null;default:0;comment:业务提成金额" json:"commission_amount"`
 	// 发货/提货方式：1-门店自提，2/3-历史方式，4-云仓发货。
 	DeliveryMethod int `gorm:"type:tinyint;not null;default:1;comment:发货方式：1-门店自提, 2/3-历史方式, 4-云仓发货" json:"delivery_method"`
 	// 新增：以旧换新相关字段
@@ -407,19 +407,21 @@ type StocktakeBatch struct {
 
 // StocktakeBatchItem stores a hidden book-stock snapshot and the employee's physical count.
 type StocktakeBatchItem struct {
-	ID                 uint      `gorm:"primaryKey" json:"id"`
-	BatchID            uint      `gorm:"not null;index" json:"batch_id"`
-	ProductID          uint      `gorm:"not null;index" json:"product_id"`
-	ProductName        string    `gorm:"type:varchar(255);not null" json:"product_name"`
-	ProductRemark      string    `gorm:"type:varchar(255)" json:"product_remark"`
-	ExpectedStock      int       `gorm:"not null" json:"-"`
-	ActualStock        *int      `json:"actual_stock,omitempty"`
-	Remark             string    `gorm:"type:varchar(255)" json:"remark"`
-	Difference         int       `gorm:"not null;default:0" json:"difference"`
-	PendingStocktakeID *uint     `gorm:"index" json:"pending_stocktake_id,omitempty"`
-	Status             string    `gorm:"type:varchar(20);not null;default:'uncounted';index" json:"status"`
-	CreatedAt          time.Time `json:"created_at"`
-	UpdatedAt          time.Time `json:"updated_at"`
+	SnapshotAt         *time.Time `json:"-"`
+	SnapshotLogID      uint       `gorm:"not null;default:0" json:"-"`
+	ID                 uint       `gorm:"primaryKey" json:"id"`
+	BatchID            uint       `gorm:"not null;index" json:"batch_id"`
+	ProductID          uint       `gorm:"not null;index" json:"product_id"`
+	ProductName        string     `gorm:"type:varchar(255);not null" json:"product_name"`
+	ProductRemark      string     `gorm:"type:varchar(255)" json:"product_remark"`
+	ExpectedStock      int        `gorm:"not null" json:"-"`
+	ActualStock        *int       `json:"actual_stock,omitempty"`
+	Remark             string     `gorm:"type:varchar(255)" json:"remark"`
+	Difference         int        `gorm:"not null;default:0" json:"difference"`
+	PendingStocktakeID *uint      `gorm:"index" json:"pending_stocktake_id,omitempty"`
+	Status             string     `gorm:"type:varchar(20);not null;default:'uncounted';index" json:"status"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
 }
 
 // StocktakeRecord 盘点记录表

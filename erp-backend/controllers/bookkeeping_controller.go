@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -64,6 +65,62 @@ type BookkeepingOrderOption struct {
 	// 渠道奖励防重：前端展示原订单已付/奖励状态，避免重复记奖励（2026-12-11 审查 UI-3）
 	ReferralFee       float64   `json:"referral_fee"`
 	IsReferralFeePaid bool      `json:"is_referral_fee_paid"`
+}
+
+// ReverseManualFinancialLogRequest 手工记账冲销请求体。
+type ReverseManualFinancialLogRequest struct {
+	Reason string `json:"reason" binding:"max=120"`
+}
+
+// ReverseManualFinancialLog 冲销一条手工记账流水（仅允许 source_type='manual'）。
+// @Summary 冲销手工记账流水
+// @Description 生成配对红冲流水、回滚账户余额及关联订单字段
+// @Tags Finance
+// @Accept json
+// @Produce json
+// @Param id path int true "财务流水ID"
+// @Param body body ReverseManualFinancialLogRequest true "冲销原因"
+// @Success 200 {object} APIResponse "成功响应"
+// @Security ApiKeyAuth
+// @ID post_api_finance_logs_id_reversal
+// @Router /api/finance/logs/{id}/reversal [post]
+func ReverseManualFinancialLog(c *gin.Context) {
+	idValue, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || idValue == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "msg": "无效的流水 ID"})
+		return
+	}
+	var req ReverseManualFinancialLogRequest
+	if c.Request.ContentLength > 0 {
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"code": 400, "msg": "冲销原因参数无效"})
+			return
+		}
+	}
+
+	var orig models.FinancialLog
+	var reversal models.FinancialLog
+	var linkedOrder *models.Order
+	err = config.DB.Transaction(func(tx *gorm.DB) error {
+		var svcErr error
+		orig, reversal, linkedOrder, svcErr = reverseManualFinancialLog(tx, uint(idValue), req.Reason)
+		return svcErr
+	})
+	if err != nil {
+		status, message := bookkeepingHTTPError(err)
+		c.JSON(status, gin.H{"code": status, "msg": message})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"code": 200,
+		"msg":  "手工流水已冲销",
+		"data": gin.H{
+			"original_log": orig,
+			"reversal_log": reversal,
+			"order":        linkedOrder,
+		},
+	})
 }
 
 func validateBookkeepingEntry(req *CreateBookkeepingEntryRequest) error {

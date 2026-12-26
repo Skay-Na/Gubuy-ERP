@@ -11,6 +11,7 @@ import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 
 // Tailwind
 import './style.css'
+import './soft.css'
 
 const app = createApp(App)
 
@@ -25,4 +26,5 @@ app.use(ElementPlus, {
   locale: zhCn,
 })
 
+document.documentElement.classList.add('soft')
 app.mount('#app')

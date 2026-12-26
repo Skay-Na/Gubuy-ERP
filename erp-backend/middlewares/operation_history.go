@@ -56,6 +56,9 @@ func LockOperationHistory() func() {
 var inventoryStocktakeOperationTables = []string{"products", "inventory_logs", "stocktake_records", "historical_cost_repairs"}
 
 var operationRoutes = map[string]operationRoute{
+	"POST /api/reconciliation": {title: "月度对账", tables: []string{"reconciliations", "reconciliation_months"}},
+	"POST /api/followups/:id": {title: "装修客户跟进", tables: []string{"followups", "followup_events"}},
+	"PUT /api/followup-rule": {title: "跟进提醒设置", tables: []string{"followup_rules"}},
 	"POST /api/categories":                                   {title: "新增商品分类", tables: []string{"categories"}},
 	"PUT /api/categories/:id":                                {title: "修改商品分类", tables: []string{"categories"}},
 	"DELETE /api/categories/:id":                             {title: "删除商品分类", tables: []string{"categories"}},
@@ -83,8 +86,8 @@ var operationRoutes = map[string]operationRoute{
 	"POST /api/inbounds/update-price/:log_id":                {title: "修改入库成本", tables: []string{"products", "inbound_records", "inventory_logs", "expenses"}},
 	"POST /api/pending-inbounds/:id/approve":                 {title: "审核通过入库申请", tables: []string{"pending_inbounds", "products", "inbound_records", "inventory_logs", "historical_cost_repairs"}},
 	"POST /api/pending-inbounds/:id/reject":                  {title: "驳回入库申请", tables: []string{"pending_inbounds"}},
-	"POST /api/pending-stocktakes/:id/approve":               {title: "审核通过盘点申请", tables: []string{"pending_stocktakes", "stocktake_batch_items", "products", "stocktake_records", "accounts", "financial_logs", "inventory_logs", "historical_cost_repairs", "expenses"}},
-	"POST /api/pending-stocktakes/:id/reject":                {title: "驳回盘点申请", tables: []string{"pending_stocktakes"}},
+	"POST /api/pending-stocktakes/:id/approve":               {title: "审核通过盘点申请", tables: []string{"pending_stocktakes", "stocktake_batches", "stocktake_batch_items", "products", "stocktake_records", "accounts", "financial_logs", "inventory_logs", "historical_cost_repairs", "expenses"}},
+	"POST /api/pending-stocktakes/:id/reject":                {title: "驳回盘点申请", tables: []string{"pending_stocktakes", "stocktake_batches", "stocktake_batch_items"}},
 	"POST /api/stocktake-batches":                            {title: "创建盘点任务", tables: []string{"stocktake_batches", "stocktake_batch_items"}},
 	"PUT /api/stocktake-batches/:id/items":                   {title: "更新盘点数量", tables: []string{"stocktake_batches", "stocktake_batch_items", "pending_stocktakes"}},
 	"POST /api/stocktake-batches/:id/submit":                 {title: "提交盘点结果", tables: []string{"stocktake_batches", "stocktake_batch_items", "pending_stocktakes", "products", "stocktake_records", "accounts", "financial_logs", "inventory_logs", "historical_cost_repairs", "expenses"}},
@@ -106,6 +109,7 @@ var operationRoutes = map[string]operationRoute{
 	"POST /api/employees/attendance":                         {title: "更新员工考勤", tables: []string{"daily_attendances", "monthly_attendances"}},
 	"POST /api/employees/check-in":                           {title: "员工签到", tables: []string{"daily_attendances"}},
 	"POST /api/employees/check-out":                          {title: "员工签退", tables: []string{"daily_attendances"}},
+	"POST /api/finance/logs/:id/reversal":                                 {title: "冲销手工记账", tables: []string{"accounts", "financial_logs", "orders"}},
 	"POST /api/subsidy/settle":                               {title: "登记国补回款", tables: []string{"subsidy_settlements", "accounts", "financial_logs"}},
 	"POST /api/subsidy/allocate":                             {title: "核销国补回款", tables: []string{"subsidy_receipts", "orders"}},
 	"POST /api/payroll/confirm":                              {title: "确认工资发放", tables: []string{"payroll_confirmations", "accounts", "financial_logs"}},
@@ -204,8 +208,15 @@ func readRequestBody(c *gin.Context) map[string]interface{} {
 
 func buildOperationCapture(c *gin.Context, tables []string, body map[string]interface{}) *operationCapture {
 	capture := &operationCapture{tables: map[string]*tableCapture{}}
+	switch c.FullPath() {
+	case "/api/orders", "/api/ai/orders", "/api/orders/:id/cancel", "/api/orders/:id/reversal-cancel", "/api/employees/:id/offboardings":
+		tables = append(append([]string(nil), tables...), "followups", "followup_events")
+	}
 	for _, table := range tables {
 		capture.addTable(table)
+		if table == "followups" || table == "followup_rules" || table == "reconciliations" || table == "reconciliation_months" {
+			capture.includeAll(table)
+		}
 	}
 
 	for _, param := range c.Params {
@@ -428,6 +439,8 @@ func pathParamTable(path, key string) string {
 			return "ai_agent_actions"
 		case strings.HasPrefix(path, "/api/accounts/"):
 			return "accounts"
+		case strings.HasPrefix(path, "/api/finance/logs/"):
+			return "financial_logs"
 		case strings.HasPrefix(path, "/api/stocktake-batches/") || strings.HasPrefix(path, "/api/admin/stocktake-batches/"):
 			return "stocktake_batches"
 		case strings.HasPrefix(path, "/api/pending-inbounds/"):

@@ -43,6 +43,7 @@ export function prevPeriodParams(period, dates = []) {
 export function useDashboard() {
   const summary = shallowRef(emptySummary())
   const prevSummary = shallowRef(null)
+  const monthSummary = shallowRef(null)
   const loading = shallowRef(false)
   const error = shallowRef('')
   const updatedAt = shallowRef(null)
@@ -69,15 +70,18 @@ export function useDashboard() {
     try {
       // 环比：同一接口查上一周期，失败只影响对比展示，不阻断当期数据
       const prevParams = prevPeriodParams(period, dates)
-      const [response, prevResponse] = await Promise.all([
+      const [response, prevResponse, monthly] = await Promise.all([
         fetchFinanceSummary(params),
         prevParams
           ? fetchFinanceSummary(prevParams).catch(() => null)
-          : Promise.resolve(null)
+          : Promise.resolve(null),
+        period === 'today' ? fetchFinanceSummary({ period: 'month' }).catch(() => null) : null
       ])
       if (currentID !== requestID) return
       if (response.data.code !== 200) throw new Error('接口返回异常')
-      summary.value = response.data.data || emptySummary()
+      if (!response.data.data) throw new Error('缺少经营汇总')
+      summary.value = response.data.data
+      monthSummary.value = monthly?.data?.data || null
       prevSummary.value = prevResponse?.data?.code === 200 ? (prevResponse.data.data || null) : null
       updatedAt.value = new Date()
     } catch (cause) {
@@ -105,5 +109,5 @@ export function useDashboard() {
     }
   }
 
-  return { summary, prevSummary, totalBalance, loading, error, updatedAt, employeeOffboardingAlerts, employeeOffboardingAlertsError, employeeOffboardingAlertsLoading, load, loadEmployeeOffboardingAlerts }
+  return { summary, monthSummary, prevSummary, totalBalance, loading, error, updatedAt, employeeOffboardingAlerts, employeeOffboardingAlertsError, employeeOffboardingAlertsLoading, load, loadEmployeeOffboardingAlerts }
 }

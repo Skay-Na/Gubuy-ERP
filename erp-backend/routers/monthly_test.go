@@ -30,7 +30,7 @@ func TestMonthlyReportArchive(t *testing.T) {
 	old := config.DB
 	config.DB = db
 	t.Cleanup(func() { config.DB = old; sql.Close() })
-	require.NoError(t, db.AutoMigrate(&models.MonthlyReport{}, &models.MonthlyReportView{}, &models.AdminUser{}, &models.Account{}, &models.Product{}, &models.Category{}, &models.Employee{}, &models.EmployeeOffboarding{}, &models.DailyAttendance{}, &models.MonthlyAttendance{}, &models.Order{}, &models.OrderItem{}, &models.FinancialLog{}, &models.InventoryLog{}, &models.StocktakeBatch{}, &models.StocktakeBatchItem{}, &models.StocktakeRecord{}))
+	require.NoError(t, db.AutoMigrate(&models.Followup{}, &models.FollowupEvent{}, &models.FollowupRule{}, &models.Reconciliation{}, &models.ReconciliationMonth{}, &models.PendingStocktake{}, &models.MonthlyReport{}, &models.MonthlyReportView{}, &models.AdminUser{}, &models.Account{}, &models.Product{}, &models.Category{}, &models.Employee{}, &models.EmployeeOffboarding{}, &models.DailyAttendance{}, &models.MonthlyAttendance{}, &models.Order{}, &models.OrderItem{}, &models.FinancialLog{}, &models.InventoryLog{}, &models.StocktakeBatch{}, &models.StocktakeBatchItem{}, &models.StocktakeRecord{}))
 	require.NoError(t, middlewares.ConfigureJWTSecret("isolated-monthly-test-signing-key-long-enough"))
 	router := SetupRouter()
 	request := func(user, method, suffix, body string, code int) []byte {

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -168,7 +169,9 @@ func ListMyPendingInbounds(c *gin.Context) {
 	if !requireNoActiveBlindStocktake(c) {
 		return
 	}
-	query := config.DB.Preload("Product", productWithDeleted).Where("submitter_employee_id = ?", employee.ID).Order("created_at desc, id desc")
+	query := config.DB.Preload("Product", func(db *gorm.DB) *gorm.DB {
+		return productWithDeleted(db).Select("id", "name", "sku", "category_id")
+	}).Where("submitter_employee_id = ?", employee.ID).Order("created_at desc, id desc")
 	if status := c.Query("status"); status != "" {
 		query = query.Where("status = ?", status)
 	}

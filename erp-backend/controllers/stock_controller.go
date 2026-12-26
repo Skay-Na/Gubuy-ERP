@@ -118,9 +118,16 @@ func TransferProduct(c *gin.Context) {
 	}
 
 	// 写入出库流
-	WriteInventoryLog(tx, product.ID, sourceWarehouse, "transfer", sourceBefore, -req.Quantity, product.LatestCost, "", sourceRemark, operator)
-	// 写入入库流
-	WriteInventoryLog(tx, product.ID, destWarehouse, "transfer", destBefore, req.Quantity, product.LatestCost, "", destRemark, operator)
+	if err := WriteInventoryLog(tx, product.ID, sourceWarehouse, "transfer", sourceBefore, -req.Quantity, product.LatestCost, "", sourceRemark, operator); err != nil {
+		tx.Rollback()
+		c.JSON(500, gin.H{"code": 500, "msg": "调拨出库流水保存失败"})
+		return
+	}
+	if err := WriteInventoryLog(tx, product.ID, destWarehouse, "transfer", destBefore, req.Quantity, product.LatestCost, "", destRemark, operator); err != nil {
+		tx.Rollback()
+		c.JSON(500, gin.H{"code": 500, "msg": "调拨入库流水保存失败"})
+		return
+	}
 
 	if err := tx.Commit().Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "事务提交失败"})
@@ -199,6 +206,16 @@ func ProductStocktake(c *gin.Context) {
 		return
 	}
 
+	var activeBatches int64
+	q := tx.Model(&models.StocktakeBatch{}).Where("status = ?", "in_progress")
+	if employee == nil {
+		q = q.Where("batch_no LIKE ?", monthEndPrefix+"%")
+	}
+	if err := q.Count(&activeBatches).Error; err != nil || activeBatches > 0 {
+		tx.Rollback()
+		c.JSON(http.StatusConflict, gin.H{"code": 409, "msg": "盲盘期间请通过任务提交或审核"})
+		return
+	}
 	var beforeStock int
 	if req.WarehouseType == 2 {
 		beforeStock = product.StoreStock
@@ -311,7 +328,9 @@ func ListMyPendingStocktakes(c *gin.Context) {
 	if !requireNoActiveBlindStocktake(c) {
 		return
 	}
-	query := config.DB.Preload("Product", productWithDeleted).Where("operator_id = ?", employee.ID).Order("created_at desc, id desc")
+	query := config.DB.Preload("Product", func(db *gorm.DB) *gorm.DB {
+		return productWithDeleted(db).Select("id", "name", "sku", "category_id")
+	}).Where("operator_id = ?", employee.ID).Order("created_at desc, id desc")
 	if status := c.Query("status"); status != "" {
 		query = query.Where("status = ?", status)
 	}
@@ -366,7 +385,13 @@ func ApprovePendingStocktake(c *gin.Context) {
 	if pending.WarehouseType == 2 {
 		currentStock = product.StoreStock
 	}
-	if currentStock != pending.ExpectedStock {
+	changed, err := linkedCountChanged(tx, pending)
+	if err != nil {
+		tx.Rollback()
+		c.JSON(http.StatusConflict, gin.H{"code": 409, "msg": "盘点任务状态异常，请刷新后重试"})
+		return
+	}
+	if changed || currentStock != pending.ExpectedStock {
 		now := time.Now()
 		pending.Status = "recount_required"
 		pending.ReviewRemark = "审核前发现库存已变化，已退回员工重新盘点"
@@ -465,6 +490,11 @@ func RejectPendingStocktake(c *gin.Context) {
 	if err := tx.Save(&pending).Error; err != nil {
 		tx.Rollback()
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "保存驳回结果失败"})
+		return
+	}
+	if _, err := linkedCountChanged(tx, pending); err != nil {
+		tx.Rollback()
+		c.JSON(http.StatusConflict, gin.H{"code": 409, "msg": "盘点任务状态异常，请刷新后重试"})
 		return
 	}
 	if err := updateStocktakeBatchItemReview(tx, pending, "rejected"); err != nil {

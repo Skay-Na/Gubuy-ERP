@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -143,4 +144,118 @@ func postExitOrderRefundAlert(tx *gorm.DB, order models.Order, category string, 
 		return nil
 	}
 	return PostExitOrderChangeAlerts(tx, order, "order_refund", amount, financialLogID, occurredAt)
+}
+
+// reverseManualFinancialLog 冲销一条手工记账流水（source_type='manual'），
+// 按 append-only 方式写入配对红冲流水、回滚账户余额及关联订单字段，不改历史快照。
+func reverseManualFinancialLog(
+	tx *gorm.DB,
+	logID uint,
+	reason string,
+) (models.FinancialLog, models.FinancialLog, *models.Order, error) {
+	var orig models.FinancialLog
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&orig, logID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return models.FinancialLog{}, models.FinancialLog{}, nil, bookkeepingFailure(http.StatusNotFound, "财务流水不存在", err)
+		}
+		return models.FinancialLog{}, models.FinancialLog{}, nil, bookkeepingFailure(http.StatusInternalServerError, "查询财务流水失败", err)
+	}
+	if orig.SourceType != "manual" {
+		return models.FinancialLog{}, models.FinancialLog{}, nil, bookkeepingFailure(http.StatusBadRequest, "仅支持冲销手工记账流水，系统自动流水请走对应业务撤销", nil)
+	}
+	if orig.FlowType != bookkeepingIncome && orig.FlowType != bookkeepingExpense {
+		return models.FinancialLog{}, models.FinancialLog{}, nil, bookkeepingFailure(http.StatusBadRequest, "仅支持冲销收入或支出流水", nil)
+	}
+	if orig.ReversalPairID != nil {
+		return models.FinancialLog{}, models.FinancialLog{}, nil, bookkeepingFailure(http.StatusConflict, "该流水已被冲销，请勿重复操作", nil)
+	}
+	var existingPairCount int64
+	if err := tx.Model(&models.FinancialLog{}).Where("reversal_pair_id = ?", orig.ID).Count(&existingPairCount).Error; err != nil {
+		return models.FinancialLog{}, models.FinancialLog{}, nil, bookkeepingFailure(http.StatusInternalServerError, "校验冲销状态失败", err)
+	}
+	if existingPairCount > 0 {
+		return models.FinancialLog{}, models.FinancialLog{}, nil, bookkeepingFailure(http.StatusConflict, "该流水已被冲销，请勿重复操作", nil)
+	}
+
+	var account models.Account
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&account, orig.AccountID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return models.FinancialLog{}, models.FinancialLog{}, nil, bookkeepingFailure(http.StatusNotFound, "关联资金账户不存在", err)
+		}
+		return models.FinancialLog{}, models.FinancialLog{}, nil, bookkeepingFailure(http.StatusInternalServerError, "锁定资金账户失败", err)
+	}
+
+	reverseFlowType := bookkeepingExpense
+	balanceExpr := gorm.Expr("balance - ?", orig.Amount)
+	if orig.FlowType == bookkeepingExpense {
+		reverseFlowType = bookkeepingIncome
+		balanceExpr = gorm.Expr("balance + ?", orig.Amount)
+	}
+	if err := tx.Model(&account).UpdateColumn("balance", balanceExpr).Error; err != nil {
+		return models.FinancialLog{}, models.FinancialLog{}, nil, bookkeepingFailure(http.StatusInternalServerError, "回滚账户余额失败", err)
+	}
+	if err := tx.First(&account, orig.AccountID).Error; err != nil {
+		return models.FinancialLog{}, models.FinancialLog{}, nil, bookkeepingFailure(http.StatusInternalServerError, "读取账户余额失败", err)
+	}
+
+	var linkedOrder *models.Order
+	if orig.FlowType == bookkeepingExpense && strings.TrimSpace(orig.RelatedNo) != "" {
+		var order models.Order
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("order_no = ?", strings.TrimSpace(orig.RelatedNo)).First(&order).Error; err == nil {
+			linkedOrder = &order
+			if orig.Category == "渠道奖励" {
+				newReferralFee := order.ReferralFee - orig.Amount
+				if newReferralFee < 0 {
+					newReferralFee = 0
+				}
+				updates := map[string]interface{}{
+					"referral_fee":         newReferralFee,
+					"is_referral_fee_paid": newReferralFee > 0.005,
+				}
+				if err := tx.Model(&order).Updates(updates).Error; err != nil {
+					return models.FinancialLog{}, models.FinancialLog{}, nil, bookkeepingFailure(http.StatusInternalServerError, "回滚订单渠道奖励失败", err)
+				}
+				order.ReferralFee = newReferralFee
+				order.IsReferralFeePaid = newReferralFee > 0.005
+			} else if field := bookkeepingOrderFields[orig.Category]; field != "" {
+				if err := tx.Model(&order).UpdateColumn(field, gorm.Expr("GREATEST("+field+" - ?, 0)", orig.Amount)).Error; err != nil {
+					return models.FinancialLog{}, models.FinancialLog{}, nil, bookkeepingFailure(http.StatusInternalServerError, "回滚订单关联费用失败", err)
+				}
+			}
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return models.FinancialLog{}, models.FinancialLog{}, nil, bookkeepingFailure(http.StatusInternalServerError, "查询关联订单失败", err)
+		}
+	}
+
+	pairID := orig.ID
+	if err := tx.Model(&orig).Update("reversal_pair_id", pairID).Error; err != nil {
+		return models.FinancialLog{}, models.FinancialLog{}, nil, bookkeepingFailure(http.StatusInternalServerError, "标记原流水冲销状态失败", err)
+	}
+	orig.ReversalPairID = &pairID
+
+	remark := fmt.Sprintf("冲销流水 #%d（原分类：%s，原时间：%s）", orig.ID, orig.Category, orig.CreatedAt.Format("2006-01-02 15:04"))
+	if trimmed := strings.TrimSpace(reason); trimmed != "" {
+		remark = remark + " · " + trimmed
+	}
+	runes := []rune(remark)
+	if len(runes) > 255 {
+		remark = string(runes[:255])
+	}
+
+	reversalLog := models.FinancialLog{
+		AccountID:      orig.AccountID,
+		FlowType:       reverseFlowType,
+		Category:       "手工冲销",
+		Amount:         orig.Amount,
+		BalanceAfter:   account.Balance,
+		Counterparty:   orig.Counterparty,
+		RelatedNo:      orig.RelatedNo,
+		Remark:         remark,
+		SourceType:     "manual",
+		ReversalPairID: &pairID,
+	}
+	if err := tx.Create(&reversalLog).Error; err != nil {
+		return models.FinancialLog{}, models.FinancialLog{}, nil, bookkeepingFailure(http.StatusInternalServerError, "写入冲销流水失败", err)
+	}
+	return orig, reversalLog, linkedOrder, nil
 }

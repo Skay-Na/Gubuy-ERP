@@ -1,0 +1,100 @@
+/* Shared ERP palette. Status colors remain semantic. */
+html.soft{
+ --brand:#5843bb;--bg:#f6f6fc;--soft:#eeeaff;--ink2:#272545;--round:22px;--stroke:#eae8f5;
+ --lilac:#e9e4ff;--mint:#e3f4ed;--apricot:#ffead7;--sky:#dfeeff;
+ --violet-ink:#443087;--mint-ink:#215545;--warm-ink:#843f17;--sky-ink:#244f7d;
+ --el-color-primary:var(--brand);--el-color-primary-dark-2:#423095;--el-color-primary-light-3:#7965ce;
+ --el-color-primary-light-5:#a89be2;--el-color-primary-light-7:#d1c8f4;--el-color-primary-light-8:#e3ddfa;--el-color-primary-light-9:#f2efff;
+ --el-border-color:#deddeb;--el-border-color-light:#e7e5f2;--el-border-radius-base:10px;--el-text-color-primary:var(--ink2);
+ --el-text-color-regular:#46435e;--el-fill-color-light:#f6f5fc;--el-font-size-base:14px
+}
+html.soft body,html.soft #app main,html.soft .finance-page.finance-page,html.soft .bookkeeping-page.bookkeeping-page{background:var(--bg)!important;color:var(--ink2);font-variant-numeric:tabular-nums}
+html.soft #app{font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif}
+html.soft #app h1{color:var(--ink2);font-weight:750;letter-spacing:-.025em}
+html.soft #app :is(.finance-page,.bookkeeping-page,.order-workspace,.product-workspace,.dashboard){--el-color-primary:var(--brand)}
+html.soft #app :is(.ws-card,.ledger-card,.period-bar,.panel,.important-reminders,.el-card,.sample-state,.product-section-nav,.order-workspace article){
+ border:1px solid var(--stroke);border-radius:var(--round);background:white;box-shadow:0 5px 18px #352a6905
+}
+html.soft .el-table{--el-table-header-bg-color:#f5f3fc;--el-table-header-text-color:#4e486c;--el-table-row-hover-bg-color:#faf9ff;--el-table-border-color:#eeecf6}
+html.soft .el-table .cell{font-variant-numeric:tabular-nums}
+html.soft .el-button:not(.is-circle,.is-link,.is-text){border-radius:11px;font-weight:600}
+html.soft :is(.el-dialog,.el-message-box){border-radius:20px}
+html.soft .el-drawer__header{color:var(--ink2);font-weight:700}
+html.soft #app :is(.order-workspace,.inventory-log-container,.product-workspace) .text-slate-400{color:#605f78}
+html.soft #app :is(.order-workspace,.product-workspace) .bg-blue-600,
+html.soft #app :is(.period-ui .on,.period-pill.active,.mobile-add-button,.periods button.active){background:var(--brand);border-color:var(--brand);color:white;box-shadow:none}
+html.soft #app .period-ui .on:hover{background:#423095!important;color:white!important}
+html.soft #app .period-ui .between{background:var(--soft)!important;color:var(--violet-ink)!important}
+html.soft #app .period-ui button:not(.on,:disabled):hover{background:var(--soft)!important;color:var(--violet-ink)!important}
+html.soft #app :is(.period-ui button,.period-pill,.periods button,.product-section-link){border-radius:11px}
+html.soft #app :is(.product-section-link--active,.order-workspace .bg-blue-50,.filter-summary-bar){background:var(--soft);color:var(--violet-ink);border-color:#dcd5f6}
+html.soft #app .product-section-link--active :is(.product-section-description,.product-section-label){color:var(--violet-ink)}
+html.soft .order-detail-body .order-detail-head{background:var(--soft);border:0;border-radius:16px;padding:16px}
+html.soft .order-detail-body .order-kv-grid{background:#f7f7fd;border-radius:14px;padding:14px}
+html.soft .order-detail-body h4{color:var(--violet-ink)}
+html.soft #app :is(.summary-card,.eng-stat-card,.dashboard .kpi,.finance-page .focus-row>div,.finance-page .funds-main){
+ --tile:var(--lilac);--label:var(--violet-ink);
+ position:relative;isolation:isolate;overflow:hidden;background:var(--tile);color:var(--label);border:0;border-radius:20px;box-shadow:none
+}
+html.soft #app :is(.summary-card.income,.eng-stat-card:nth-child(2),.dashboard .kpi.profit,.finance-page .focus-row>div:nth-child(2)){
+ --tile:var(--mint);--label:var(--mint-ink)
+}
+html.soft #app :is(.summary-card.expense,.eng-stat-card:nth-child(3),.dashboard .kpi.eng){
+ --tile:var(--apricot);--label:var(--warm-ink)
+}
+html.soft #app :is(.summary-card.balance,.eng-stat-card:nth-child(4),.dashboard .kpi.balance,.finance-page .funds-main){
+ --tile:var(--sky);--label:var(--sky-ink)
+}
+html.soft #app :is(.summary-card.net-negative,.dashboard .kpi.subsidy,.eng-stat-card:nth-child(5)){--tile:#fbe6ef;--label:#863650}
+html.soft #app .eng-stat-card:nth-child(6){--tile:#e3f4f5;--label:#215764}
+html.soft #app :is(.summary-card,.eng-stat-card,.dashboard .kpi,.finance-page .focus-row>div)::after{
+ content:"";position:absolute;z-index:-1;pointer-events:none;width:100px;height:100px;right:-35px;top:-35px;border:16px solid #ffffff50;border-radius:50%
+}
+html.soft #app :is(.summary-card strong,.summary-card-heading,.summary-card small,.kpi strong,.kpi-label,.kpi-note,.eng-stat-title,.eng-stat-value,.eng-stat-sub,.focus-row strong){color:var(--label);font-variant-numeric:tabular-nums}
+html.soft #app :is(.summary-card small,.kpi-note,.eng-stat-sub){font-size:13px;line-height:1.5}
+html.soft #app :is(.kpi-badge,.summary-card-heading .el-icon){color:var(--label);background:#ffffff80}
+html.soft #app .finance-page .focus-row{background:transparent;gap:14px}
+html.soft #app .finance-page .focus-row>div{border:0}
+html.soft #app .finance-page .funds-main{padding:18px}
+html.soft #app .finance-page .sections button[aria-pressed=true]{color:var(--brand);border-color:var(--brand)}
+html.soft #app .finance-page :is(.actions-fold summary,.sub-link){color:var(--brand)}
+html.soft #app .finance-page .ws-card-title:before{background:var(--brand)}
+html.soft #app .finance-page .kpi-tile:hover{background:#faf9ff}
+html.soft #app .finance-page .bridge-rows{background:#f8f7fd;border-radius:14px}
+html.soft #app .finance-page .bridge-row{padding:12px}
+@media(max-width:767px){
+ html.soft{--round:16px}
+ html.soft #app :is(.summary-card,.dashboard .kpi,.eng-stat-card,.finance-page .focus-row>div){border-radius:16px;padding:13px;min-width:0}
+ html.soft #app :is(.summary-card strong,.kpi strong,.eng-stat-value){font-size:clamp(16px,4.8vw,21px);white-space:normal;overflow-wrap:anywhere}
+ html.soft #app :is(.summary-card small,.kpi-note,.eng-stat-sub){font-size:12px}
+ html.soft #app .finance-page .focus-row{grid-template-columns:minmax(0,1fr);gap:9px}
+ html.soft #app .finance-page .focus-row strong{font-size:22px}
+ html.soft #app .product-section-nav{max-width:100%;gap:4px}
+ html.soft #app .product-section-link{padding:9px 4px;min-width:0}
+ html.soft #app .product-section-label{font-size:14px}
+}
+@media(max-width:767px){
+ html.soft #app .bookkeeping-page .mobile-add-button{position:static;width:100%;justify-content:center;margin:12px 0;box-shadow:none}
+ html.soft #app .order-workspace .divide-y:has(>article){background:transparent}
+ html.soft #app .order-workspace article+article{margin-top:12px}
+ html.soft #app .order-workspace article{padding:14px}
+ html.soft #app .order-workspace article .el-button--success:not(:disabled){background:#17684e;border-color:#17684e;color:white}
+ html.soft #app .dashboard .kpi.primary strong{font-size:24px}
+ html.soft #app .bookkeeping-page .period-ui .quick button{padding-inline:7px;font-size:13px}
+}
+html.soft #app .dashboard .kpi:before{display:none}
+html.soft #app .finance-page .kpi-grid{column-gap:22px}
+html.soft #app .finance-page .bridge-row.muted{color:#5e5873}
+html.soft #app .product-section-nav{padding:6px}
+html.soft #app .product-section-link:not(.product-section-link--active){background:transparent;border-color:transparent}
+html.soft #app .inventory-log-container .el-pagination{flex-wrap:wrap;row-gap:8px}
+
+/* Existing finance workspace uses tiles, not the preview summary row. */
+html.soft #app .finance-page .kpi-grid .kpi-tile{
+ background:var(--lilac);border:0;border-radius:17px;color:var(--violet-ink)
+}
+html.soft #app .finance-page .kpi-grid .kpi-tile:nth-child(4n+2){background:var(--mint);color:var(--mint-ink)}
+html.soft #app .finance-page .kpi-grid .kpi-tile:nth-child(4n+3){background:var(--apricot);color:var(--warm-ink)}
+html.soft #app .finance-page .kpi-grid .kpi-tile:nth-child(4n+4){background:var(--sky);color:var(--sky-ink)}
+html.soft #app .finance-page .kpi-tile :is(.kpi-label,.kpi-label small,.kpi-go){color:inherit}
+html.soft #app .finance-page .kpi-tile.clickable:hover{box-shadow:0 0 0 2px #8676d1}

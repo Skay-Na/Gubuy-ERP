@@ -75,6 +75,7 @@ func normalizeProductCommission(noCommission bool, fixed float64) (float64, stri
 // @ID get_api_products
 // @Router /api/products [get]
 func GetProducts(c *gin.Context) {
+	staff := strings.HasPrefix(c.GetString("username"), "emp_")
 	blindStocktakeMode, ok := employeeBlindStocktakeMode(c)
 	if !ok {
 		return
@@ -149,7 +150,7 @@ func GetProducts(c *gin.Context) {
 			c.JSON(http.StatusOK, gin.H{
 				"code":                 200,
 				"msg":                  "success",
-				"data":                 productsWithSalesForEmployeeStocktake(rows, blindStocktakeMode),
+				"data":                 productsWithSalesForEmployeeStocktake(rows, staff, blindStocktakeMode),
 				"total":                total,
 				"blind_stocktake_mode": blindStocktakeMode,
 			})
@@ -163,7 +164,7 @@ func GetProducts(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
 			"code":                 200,
 			"msg":                  "success",
-			"data":                 productsForEmployeeStocktake(products, blindStocktakeMode),
+			"data":                 productsForEmployeeStocktake(products, staff, blindStocktakeMode),
 			"total":                total,
 			"blind_stocktake_mode": blindStocktakeMode,
 		})
@@ -180,7 +181,7 @@ func GetProducts(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
 			"code":                 200,
 			"msg":                  "success",
-			"data":                 productsWithSalesForEmployeeStocktake(rows, blindStocktakeMode),
+			"data":                 productsWithSalesForEmployeeStocktake(rows, staff, blindStocktakeMode),
 			"blind_stocktake_mode": blindStocktakeMode,
 		})
 		return
@@ -194,7 +195,7 @@ func GetProducts(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"code":                 200,
 		"msg":                  "success",
-		"data":                 productsForEmployeeStocktake(products, blindStocktakeMode),
+		"data":                 productsForEmployeeStocktake(products, staff, blindStocktakeMode),
 		"blind_stocktake_mode": blindStocktakeMode,
 	})
 }
@@ -223,34 +224,52 @@ func productSalesQuery(db *gorm.DB) *gorm.DB {
 }
 
 // productsWithSalesForEmployeeStocktake 盲盘模式下隐藏库存字段（销量字段一并隐藏，保持盲盘口径）
-func productsWithSalesForEmployeeStocktake(rows []productWithSales, blindStocktakeMode bool) interface{} {
-	if !blindStocktakeMode {
+func productsWithSalesForEmployeeStocktake(rows []productWithSales, staff, blindStocktakeMode bool) interface{} {
+	if !staff {
 		return rows
 	}
-	redacted := make([]productWithoutStock, len(rows))
+	redacted := make([]employeeProduct, len(rows))
 	for i, row := range rows {
-		redacted[i] = productWithoutStock{Product: row.Product}
+		redacted[i] = employeeProductView(row.Product, blindStocktakeMode)
+		if !blindStocktakeMode {
+			redacted[i].SalesQty = &row.SalesQty
+		}
 	}
 	return redacted
 }
 
-type productWithoutStock struct {
+type employeeProduct struct {
 	models.Product
-	MainStock   *int `json:"main_stock,omitempty"`
-	StoreStock  *int `json:"store_stock,omitempty"`
-	SampleStock *int `json:"sample_stock,omitempty"`
-	CloudStock  *int `json:"cloud_stock,omitempty"`
+	LatestCost  *float64 `json:"latest_cost,omitempty"`
+	AvgCost     *float64 `json:"avg_cost,omitempty"`
+	MarginRate  *float64 `json:"margin_rate,omitempty"`
+	SalesQty    *int64   `json:"sales_qty,omitempty"`
+	MainStock   *int     `json:"main_stock,omitempty"`
+	StoreStock  *int     `json:"store_stock,omitempty"`
+	SampleStock *int     `json:"sample_stock,omitempty"`
+	CloudStock  *int     `json:"cloud_stock,omitempty"`
 }
 
-func productsForEmployeeStocktake(products []models.Product, blindStocktakeMode bool) interface{} {
-	if !blindStocktakeMode {
+func productsForEmployeeStocktake(products []models.Product, staff, blindStocktakeMode bool) interface{} {
+	if !staff {
 		return products
 	}
-	redacted := make([]productWithoutStock, len(products))
+	redacted := make([]employeeProduct, len(products))
 	for i, product := range products {
-		redacted[i] = productWithoutStock{Product: product}
+		redacted[i] = employeeProductView(product, blindStocktakeMode)
 	}
 	return redacted
+}
+
+func employeeProductView(product models.Product, blind bool) employeeProduct {
+	view := employeeProduct{Product: product}
+	if !blind {
+		view.MainStock = &product.MainStock
+		view.StoreStock = &product.StoreStock
+		view.CloudStock = &product.CloudStock
+		view.SampleStock = &product.SampleStock
+	}
+	return view
 }
 
 // CreateProduct 创建商品
@@ -321,6 +340,10 @@ func CreateProduct(c *gin.Context) {
 		return
 	}
 
+	if strings.HasPrefix(c.GetString("username"), "emp_") {
+		c.JSON(http.StatusOK, gin.H{"code": 200, "msg": "success", "data": employeeProductView(product, true)})
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"code": 200, "msg": "success", "data": product})
 }
 

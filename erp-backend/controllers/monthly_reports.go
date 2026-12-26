@@ -23,6 +23,7 @@ import (
 )
 
 var monthlyRestoreGate sync.RWMutex
+var monthlyTickMu sync.Mutex
 
 const monthLease = 15 * time.Minute
 
@@ -209,6 +210,8 @@ func runReport(db *gorm.DB, req reportRequest, actor string, now time.Time) (mes
 }
 
 func monthTick(db *gorm.DB, now time.Time) error {
+	monthlyTickMu.Lock()
+	defer monthlyTickMu.Unlock()
 	target, err := reportTarget(now, reportTime())
 	if err != nil || target.IsZero() {
 		return err

@@ -36,6 +36,7 @@ func main() {
 	// 1. 初始化数据库
 	config.InitDB()
 	controllers.StartMonthlyReports(config.DB)
+	controllers.StartMonthEndStocktake(config.DB)
 	runtimeEnabled := os.Getenv("AGENT_RUNTIME_ENABLED") == "1"
 	legacyTaskWorkerEnabled := os.Getenv("AGENT_PERSISTENT_SCHEDULER_ENABLED") == "1"
 	var planner agentnative.AgentPlanner

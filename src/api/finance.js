@@ -19,6 +19,9 @@ export const fetchFinanceSummary = params => request.get('/api/finance/summary',
 // 资金流水列表
 export const fetchFinanceLogs = params => request.get('/api/finance/logs', { params })
 
+// 冲销手工记账流水
+export const reverseFinancialLog = (logId, data = {}) => request.post(`/api/finance/logs/${logId}/reversal`, data)
+
 // 资金工作台数据（按月）
 export const fetchFinanceWorkspace = params => request.get('/api/finance/workspace', { params })
 
