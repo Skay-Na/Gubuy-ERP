@@ -1,6 +1,8 @@
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
 import router from '../router'
+import pinia from '../store'
+import { useCartStore, useStaffCartStore } from '../store/cart'
 
 // 支持读取环境变量或回退到默认后端地址
 const baseURL = import.meta.env.VITE_API_BASE_URL || ''
@@ -15,11 +17,13 @@ const isPinVerifyRequest = config => config?.url?.includes('/api/employees/verif
 
 // 清除管理端登录态（退出登录、Token 失效时共用）
 export const clearAuth = () => {
+  useCartStore(pinia).clearCart()
   localStorage.removeItem('erp_token')
   localStorage.removeItem('erp_username')
 }
 
 const clearPosAuth = () => {
+  useStaffCartStore(pinia).clearCart()
   localStorage.removeItem('pos_token')
   localStorage.removeItem('pos_current_employee')
   window.dispatchEvent(new CustomEvent('pos-auth-expired'))

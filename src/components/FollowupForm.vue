@@ -3,12 +3,12 @@ import { computed, ref } from 'vue'
 import dayjs from 'dayjs'
 import PeriodSelect from './PeriodSelect.vue'
 
-const props = defineProps({ file: Object, today: String, orders: Array, busy: Boolean })
+const props = defineProps({ preview: Boolean, file: Object, today: String, orders: Array, busy: Boolean })
 const emit = defineEmits(['save'])
 const form = ref({ method: '', progress: '', need: '', note: '', stage: '继续跟进', plan: '', due: '', linked_order_id: null })
 const ended = computed(() => ['完成', '不再需要'].includes(form.value.stage))
 const tomorrow = computed(() => dayjs(props.today).add(1, 'day').format('YYYY-MM-DD'))
-const lastContact = computed(() => props.file.events.findLast(event => event.kind === '联系'))
+const lastContact = computed(() => props.file?.events?.findLast(event => event.kind === '联系'))
 function toggleNeed(value) {
   const needs = form.value.need.split('、').filter(Boolean)
   form.value.need = (needs.includes(value) ? needs.filter(item => item !== value) : [...needs, value]).join('、')
@@ -16,11 +16,11 @@ function toggleNeed(value) {
 </script>
 
 <template>
-  <form class="contact" @submit.prevent="emit('save', { ...form, revision: file.revision })">
+  <form class="contact" @submit.prevent="!preview && emit('save', { ...form, revision: file.revision })">
     <h3>跟进填写模板</h3>
     <aside>
       先问装修到哪一步，再问还缺哪些家电，最后约好下一步。
-      <details>
+      <details :open="preview">
         <summary>查看填写示例</summary>
         <p>微信 · 正在贴砖，预计下周装橱柜。</p>
         <p>需求　嵌入式冰箱、洗碗机。</p>
@@ -29,6 +29,7 @@ function toggleNeed(value) {
         <small>仅供参考，示例不会写入记录。</small>
       </details>
     </aside>
+    <fieldset :disabled="preview" class="fields">
     <label>01　这次怎么联系的？
       <select v-model="form.method" required>
         <option disabled value="">选择联系渠道</option><option>电话</option><option>微信</option><option>到店</option>
@@ -66,12 +67,13 @@ function toggleNeed(value) {
       <span>下次什么时候联系？</span>
       <PeriodSelect single :min="tomorrow" :start="form.due" @apply="date => form.due = date" />
     </template>
-    <el-button native-type="submit" type="primary" :loading="busy" :disabled="!ended && !form.due">保存跟进记录</el-button>
+    </fieldset>
+    <el-button v-if="!preview" native-type="submit" type="primary" :loading="busy" :disabled="!ended && !form.due">保存跟进记录</el-button>
   </form>
 </template>
 
 <style scoped>
-.contact, label { display: grid; gap: 10px; min-width: 0; }
+.contact, .fields, label { display: grid; gap: 10px; min-width: 0; }
 .contact { padding: 16px 0; color: #39345b; }
 aside { padding: 14px; border-radius: 14px; background: #eeeaff; }
 summary { cursor: pointer; padding: 10px 0; }

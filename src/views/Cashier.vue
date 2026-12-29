@@ -13,10 +13,10 @@
         </el-badge>
         <div>
           <div class="text-xs text-slate-500">合计金额</div>
-          <div class="font-black text-xl text-slate-800 leading-none">¥{{ originalTotal.toFixed(2) }}</div>
+          <div class="font-black text-lg text-slate-800 leading-none">{{ cartStore.missingPrice ? '待填成交价' : cartStore.cart.length ? '¥' + originalTotal.toFixed(2) : '—' }}</div>
         </div>
       </div>
-      <el-button type="primary" size="large" round class="px-10 !h-12 shadow-lg shadow-indigo-200 font-bold" @click="openDrawer" :disabled="cartStore.cart.length === 0">
+      <el-button type="primary" size="large" round class="!px-4 md:!px-10 !h-12 shadow-lg shadow-indigo-200 font-bold" @click="openDrawer" :disabled="cartStore.cart.length === 0">
         去结算
       </el-button>
     </div>
@@ -64,6 +64,7 @@ import ReceiptPreview from '../components/ReceiptPreview.vue'
 import { useCartStore } from '../store/cart'
 
 const cartStore = useCartStore()
+cartStore.bindSession()
 const productGridRef = ref(null)
 
 const drawerVisible = ref(false)
@@ -86,10 +87,11 @@ onUnmounted(() => {
 })
 
 const originalTotal = computed(() => {
-  return cartStore.cart.reduce((sum, item) => sum + (item.isGift ? 0 : item.price * item.quantity), 0)
+  return cartStore.cart.reduce((sum, item) => sum + (item.isGift ? 0 : (item.price ?? 0) * item.quantity), 0)
 })
 
 const openDrawer = () => {
+  if (!cartStore.cart.length) return
   drawerVisible.value = true
 }
 

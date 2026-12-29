@@ -179,8 +179,8 @@
                 </div>
               </div>
               <div v-else class="flex flex-col">
-                <span v-if="getProductCost(row) > 0" class="font-bold text-slate-800 text-base leading-none">
-                  <span class="text-xs">¥</span>{{ calculateMinPrice(row).toFixed(0) }}
+                <span v-if="getProductCost(row) > 0" class="font-bold text-slate-800 text-sm leading-none">
+                  底价 ¥{{ calculateMinPrice(row).toFixed(2) }}
                 </span>
                 <span v-else class="text-xs text-amber-600 font-bold">先维护商品成本</span>
                 <span v-if="getProductCost(row) > 0" class="text-[9px] text-slate-400 mt-0.5">成本参考: ¥{{ getProductCost(row).toFixed(1) }}</span>
@@ -323,7 +323,7 @@ const handleAddToCart = (product) => {
     store_stock: product.store_stock || 0,
     cloud_stock: product.cloud_stock || 0,
     minPrice: minPrice,
-    price: Math.ceil(minPrice),
+    price: isSpecialActive(product) ? product.special_price : undefined,
     quantity: 1,
     isGift: false
   }

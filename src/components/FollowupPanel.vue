@@ -11,9 +11,10 @@ const data = ref(null)
 const busy = ref(false)
 const error = ref('')
 const group = ref('今日')
+const preview = ref(false)
 const selected = ref(0)
 const orders = ref([])
-const groups = ['今日', '逾期', '未来', '已结束', '待核实']
+const groups = ['今日', '逾期', '未来', '待核实', '已结束']
 const file = computed(() => data.value?.files.find(item => item.id === selected.value))
 const contacts = item => item.events.filter(event => event.kind === '联系')
 const owner = id => data.value.team?.find(person => person.id === id)?.name || (id ? '员工 ' + id : '待分配')
@@ -26,8 +27,14 @@ const grouped = computed(() => Object.fromEntries(groups.map(key => [key, data.v
 
 async function load() {
   error.value = ''
+  data.value = null
   try {
-    data.value = (await request.get('/api/followups')).result
+    const result = (await request.get('/api/followups')).result
+    if (!Array.isArray(result?.files) || !result.today) throw new Error('跟进列表数据异常')
+    data.value = result
+    if (props.staff && !grouped.value[group.value].length) {
+      group.value = groups.find(key => grouped.value[key].length) || '今日'
+    }
   } catch {
     error.value = '客户跟进加载失败'
   }
@@ -64,15 +71,26 @@ onMounted(load)
 </script>
 
 <template>
-  <section class="cases">
-    <h2>装修客户跟进</h2>
+  <section class="cases" :class="{ staff }">
+    <h2 v-if="!staff">装修客户跟进</h2>
     <el-button v-if="error" @click="load">{{ error }} · 重试</el-button>
     <p v-else-if="!data">正在加载…</p>
+    <template v-else-if="preview">
+      <el-button @click="preview = false">返回客户列表</el-button>
+      <FollowupForm preview :today="data.today" />
+    </template>
     <template v-else-if="!file">
+      <div v-if="staff" class="staff-guide">
+        <strong v-if="!data.files.length">暂时没有分配给你的装修客户</strong>
+        <p v-if="!data.files.length">开单时购买中央空调、风管机或壁挂炉，系统会按商品分类为开单员工建立跟进档案。历史订单需另行核对。</p>
+        <p v-else>共 {{ data.files.length }} 位客户，点客户姓名填写跟进记录。</p>
+        <button @click="preview = true">查看跟进模板和填写示例</button>
+        <button @click="load">刷新</button>
+      </div>
       <div class="groups">
         <button v-for="key in groups" :key="key" :aria-pressed="group === key" @click="group = key">{{ key }} {{ grouped[key].length }}</button>
       </div>
-      <p v-if="!grouped[group].length">暂无{{ group }}客户</p>
+      <p v-if="!grouped[group].length && (!staff || data.files.length)">暂无{{ group }}客户</p>
       <button v-for="item in grouped[group]" :key="item.id" class="customer" @click="select(item)">
         <b>{{ item.customer_name || '散客' }} · {{ owner(item.owner_id) }} · {{ contacts(item).length }} 次联系</b>
         <span>{{ item.stage }} · {{ item.due || '结束' }} <strong v-if="group === '逾期'">逾期 {{ dayjs(data.today).diff(item.due, 'day') }} 天</strong></span>
@@ -118,5 +136,11 @@ button, article { border-radius: 14px; border: 0; padding: 12px; min-height: 44p
 button[aria-pressed=true] { background: #e9e4ff; color: #443087; }
 .customer { display: grid; gap: 5px; text-align: left; }
 strong { color: #a33723; }
+.staff-guide { background: #f1edff; border-radius: 14px; padding: 14px; line-height: 1.65; }
+.staff-guide strong { color: #443087; }
+.staff-guide button { margin: 10px 6px 0 0; background: white; color: #443087; font-weight: 600; }
+.staff .groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.staff .groups button { padding: 8px 4px; font-size: 14px; }
+.staff .customer { padding: 16px; line-height: 1.6; }
 label, summary { display: block; padding: 10px 0; }
 </style>

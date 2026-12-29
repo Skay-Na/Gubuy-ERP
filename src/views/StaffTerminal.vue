@@ -1,5 +1,5 @@
 <template>
-  <div class="h-screen w-screen bg-slate-100 overflow-hidden relative">
+  <div class="h-[100dvh] w-screen bg-slate-100 overflow-hidden relative">
     <!-- 1. 登录锁定界面 -->
     <transition name="el-fade-in-linear">
       <div v-if="!currentEmployee" class="absolute inset-0 z-[100] bg-slate-900 flex items-center justify-center p-6">
@@ -241,7 +241,7 @@
       </div>
 
       <!-- 中间滚动区域：商品网格 -->
-      <div class="flex-1 overflow-y-auto p-4 pb-40">
+      <div class="flex-1 overflow-y-auto p-4 pb-[calc(164px+env(safe-area-inset-bottom))]">
         <!-- 加载中：骨架屏 -->
         <div v-if="loading" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3">
           <el-skeleton v-for="i in 12" :key="i" animated>
@@ -325,7 +325,7 @@
           </el-badge>
           <div class="leading-none">
             <div class="text-[10px] text-slate-400 mb-1 font-bold uppercase tracking-wider">合计金额</div>
-            <div class="font-black text-xl text-slate-800 tracking-tighter">¥{{ originalTotal.toFixed(2) }}</div>
+            <div class="font-black text-lg text-slate-800 tracking-tighter">{{ canCheckout ? '¥' + originalTotal.toFixed(2) : missingPrice ? '待填成交价' : '—' }}</div>
           </div>
         </div>
         <div class="flex items-center gap-2">
@@ -351,7 +351,7 @@
         </template>
         <div class="h-full flex flex-col">
           <div class="flex-1 overflow-y-auto p-4 space-y-4">
-            <div v-for="(item, index) in cart" :key="index" class="p-3 rounded-xl border border-slate-100 bg-white shadow-sm">
+            <div v-for="(item, index) in cart" :key="item.id" class="p-3 rounded-xl border border-slate-100 bg-white shadow-sm">
               <div class="flex justify-between items-start mb-2">
                 <div class="font-bold text-slate-800 text-sm truncate pr-2">{{ item.name }}</div>
                 <el-button type="danger" link :icon="Delete" @click="removeFromCart(index)" />
@@ -362,7 +362,7 @@
               </div>
               <div class="flex justify-between items-center mt-2" :class="{'opacity-40 pointer-events-none': item.isGift}">
                 <div class="text-xs text-slate-600">成交单价</div>
-                <el-input-number v-model="item.price" :min="0" :precision="2" :controls="false" size="small" class="!w-24" placeholder="请输入" />
+                <el-input-number v-model="item.price" aria-label="成交单价" inputmode="decimal" :min="0" :precision="2" :controls="false" class="!w-32 price-input" placeholder="请填成交价" />
               </div>
               <div class="flex justify-between items-center mt-2">
                 <div class="text-xs text-slate-600">购买数量</div>
@@ -528,8 +528,8 @@
                       <div class="flex justify-between items-center text-xs font-bold">
                         <span class="text-blue-700">拆分收款金额</span>
                         <span :class="mixedPaymentRemaining === 0 ? 'text-emerald-600' : 'text-red-500'">
-                          差额 ¥{{ mixedPaymentRemaining.toFixed(2) }}
-                          <el-button v-if="mixedPaymentRemaining > 0 && mixedPaymentRemaining <= 10" size="small" type="primary" link @click="handleWipeZero">抹零</el-button>
+                          {{ canCheckout ? '差额 ¥' + mixedPaymentRemaining.toFixed(2) : '待填成交价' }}
+                          <el-button v-if="canCheckout && mixedPaymentRemaining > 0 && mixedPaymentRemaining <= 10" size="small" type="primary" link @click="handleWipeZero">抹零</el-button>
                         </span>
                       </div>
                       <div class="grid grid-cols-2 gap-2">
@@ -667,7 +667,7 @@
               <el-collapse-transition>
                 <div v-if="isDepositMode" class="bg-purple-50 p-3 rounded-xl border border-purple-100">
                   <div class="text-[10px] text-purple-400 mb-1 font-bold">预收定金金额</div>
-                  <el-input-number v-model="depositAmount" :min="0" :max="totalPayable" :precision="2" class="w-full" :controls="false" placeholder="输入定金金额" />
+                  <el-input-number v-model="depositAmount" :disabled="!canCheckout" :min="0" :max="totalPayable" :precision="2" class="w-full" :controls="false" placeholder="输入定金金额" />
                 </div>
               </el-collapse-transition>
 
@@ -678,11 +678,11 @@
           </div>
 
           <div class="p-3 pb-[calc(10px+env(safe-area-inset-bottom,0px))] bg-white border-t shadow-[0_-10px_20px_-10px_rgba(0,0,0,0.05)] z-20">
-            <div v-if="isSubsidized" class="flex justify-between text-[10px] text-slate-500 mb-1">
+            <div v-if="canCheckout && isSubsidized" class="flex justify-between text-[10px] text-slate-500 mb-1">
               <span>订单金额</span>
-              <span>¥{{ originalTotal.toFixed(2) }}</span>
+              <span>{{ canCheckout ? '¥' + originalTotal.toFixed(2) : missingPrice ? '待填成交价' : '—' }}</span>
             </div>
-            <div v-if="isSubsidized" class="flex justify-between text-[10px] text-orange-600 mb-1">
+            <div v-if="canCheckout && isSubsidized" class="flex justify-between text-[10px] text-orange-600 mb-1">
               <span>国补优惠</span>
               <span>-¥{{ subsidyAmount.toFixed(2) }}</span>
             </div>
@@ -694,21 +694,21 @@
               <span class="text-xs font-bold text-slate-600">{{ isDepositMode ? '预收定金' : '实收合计' }}</span>
               <div class="flex flex-col items-end">
                 <span v-if="wipeZeroAmount > 0" class="text-[10px] text-emerald-500">抹零优惠 -¥{{ wipeZeroAmount.toFixed(2) }}</span>
-                <span class="text-2xl font-black text-blue-600 leading-none">¥{{ actualReceipt.toFixed(2) }}</span>
+                <span class="text-2xl font-black text-blue-600 leading-none">{{ canCheckout ? '¥' + actualReceipt.toFixed(2) : missingPrice ? '待填成交价' : '请先选商品' }}</span>
               </div>
             </div>
             <!-- 国补单实时账务预览：与管理端一致，方便与 POS 小票核对（2026-12-11 审查 UI-2） -->
-            <div v-if="subsidyPreview" class="p-2 rounded-lg border border-orange-100 bg-orange-50 text-[10px] space-y-0.5 mb-2">
+            <div v-if="canCheckout && subsidyPreview" class="p-2 rounded-lg border border-orange-100 bg-orange-50 text-[10px] space-y-0.5 mb-2">
               <div class="font-bold text-orange-600">实时账务预览 · 国补单</div>
               <div class="flex justify-between"><span class="text-slate-500">客户实付（自付部分）</span><b class="text-slate-700">¥{{ subsidyPreview.customerPay.toFixed(2) }}</b></div>
               <div class="flex justify-between"><span class="text-slate-500">公户入账（POS 原始金额）</span><b class="text-slate-700">{{ subsidyPreview.publicInflow === null ? '尾款结算时确认' : `¥${subsidyPreview.publicInflow.toFixed(2)}` }}</b></div>
               <div class="flex justify-between"><span class="text-slate-500">待收国补 15%（政府回款）</span><b class="text-orange-600">¥{{ subsidyPreview.pendingSubsidy.toFixed(2) }}</b></div>
             </div>
             <div class="flex gap-2">
-              <el-button class="flex-1 !h-10 !rounded-xl !border-none !bg-slate-50 !text-slate-400 !m-0" @click="drawerVisible = false">
+              <el-button class="flex-1 !h-12 !rounded-xl !border-none !bg-slate-50 !text-slate-400 !m-0" @click="drawerVisible = false">
                 取消
               </el-button>
-              <el-button type="primary" class="flex-[2] !h-10 !rounded-xl !font-bold shadow-md shadow-blue-100 !m-0" :loading="loading" @click="handleCheckout">
+              <el-button type="primary" class="flex-[2] !h-12 !rounded-xl !font-bold shadow-md shadow-blue-100 !m-0" :disabled="!canCheckout" :loading="loading" @click="handleCheckout">
                 确认开单
               </el-button>
             </div>
@@ -1297,6 +1297,8 @@
 </template>
 
 <script setup>
+import { storeToRefs } from 'pinia'
+import { useStaffCartStore } from '../store/cart'
 import StaffWorkbench from '../components/StaffWorkbench.vue'
 import { ref, computed, onMounted, onUnmounted, watch, nextTick, markRaw } from 'vue'
 import { useRouter } from 'vue-router'
@@ -1370,7 +1372,8 @@ const resetTerminalSession = () => {
   currentEmployee.value = null
   selectedEmployee.value = null
   pin.value = ''
-  cart.value = []
+  checkout.clearCart()
+  drawerVisible.value = false
   blindStocktakeMode.value = false
   todayAttendance.value = null
   attendanceLoadFailed.value = false
@@ -1686,9 +1689,10 @@ const verifyPin = async () => {
       pin_code: pin.value
     })
     if (res.data.code === 200) {
-      currentEmployee.value = res.data.data.employee
       // 员工端使用独立 Token，避免和管理员登录态互相覆盖。
       localStorage.setItem('pos_token', res.data.data.token)
+      checkout.bindSession()
+      currentEmployee.value = res.data.data.employee
       // 持久化登录状态
       localStorage.setItem('pos_current_employee', JSON.stringify(currentEmployee.value))
       fetchOrderBackdateSetting()
@@ -1739,17 +1743,17 @@ const onlySpecial = ref(false)
 const categoryDialogVisible = ref(false)
 const categorySearchQuery = ref('')
 const blindStocktakeMode = ref(false)
-const cart = ref([])
+const checkout = useStaffCartStore()
+checkout.bindSession()
+const {
+  cart, clientRequestId, customerName, customerPhone, customerAddress, referrerName,
+  orderType, paymentMethod, mixedPaymentAmounts, deliveryMethod, wipeZeroAmount,
+  isSubsidized, isTradeIn, tradeInAmount, tradeInAccountId, tradeInType, tradeInRemark,
+  isDepositMode, depositAmount, canCheckout, missingPrice, isBossCustomer,
+  useBackdate, backdateTime, activeSection: activeCheckoutSection
+} = storeToRefs(checkout)
 const drawerVisible = ref(false)
 const loading = ref(false)
-
-// 开单幂等键：进入开单页/每次清空购物车后重新生成，随订单提交给后端，
-// 同一键重复提交（如双击开单）时后端直接返回已有订单，不重复扣库存收款。
-const newClientRequestId = () => {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-  return `req-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`
-}
-let clientRequestId = newClientRequestId()
 
 // 新增商品表单相关状态
 const staffProductDialogVisible = ref(false)
@@ -1786,20 +1790,7 @@ const hotCategories = computed(() => {
 // 两级分类树：弹窗按 大分类 → 二级 分组展示
 const categoryTree = computed(() => buildCategoryTree(categories.value))
 
-const customerName = ref('')
-const customerPhone = ref('')
-const customerAddress = ref('')
-const referrerName = ref('')
-const paymentMethod = ref(1)
-const mixedPaymentAmounts = ref({ 1: 0, 2: 0, 3: 0, 5: 0 })
-const deliveryMethod = ref(4)
-// 补录开单时间：管理员在系统设置里开启「允许员工补录」后，员工端结算面板出现该开关；
-// 关闭时本区块整个隐藏，订单一律按当天时间归属。
 const orderBackdateEnabled = ref(false)   // 全局授权（管理员控制）
-const useBackdate = ref(false)            // 本单是否补录
-const backdateTime = ref('')              // 补录时间（dayjs 可解析字符串）
-const defaultBackdateTime = () => dayjs().format('YYYY-MM-DD HH:mm')
-
 const fetchOrderBackdateSetting = async () => {
   try {
     const res = await fetchSystemSettings('order_backdate_enabled')
@@ -1983,13 +1974,16 @@ const addToCart = (product) => {
   }
 }
 
-const removeFromCart = (index) => {
-  cart.value.splice(index, 1)
+const removeFromCart = checkout.removeFromCart
+const openDrawer = () => {
+  if (!cart.value.length) {
+    ElMessage.info('请先点选商品，再填写成交价')
+    return
+  }
+  drawerVisible.value = true
 }
-const openDrawer = () => drawerVisible.value = true
 
 // ---------- 结算抽屉分区：客户信息 / 支付结算 / 优惠活动（与管理端开单页一致） ----------
-const activeCheckoutSection = ref('customer')
 const checkoutSections = computed(() => [
   { key: 'customer', label: '客户信息', icon: markRaw(User), badge: false },
   { key: 'payment', label: '支付结算', icon: markRaw(Money), badge: false },
@@ -1997,18 +1991,6 @@ const checkoutSections = computed(() => [
 ])
 
 // 结算状态
-const isSubsidized = ref(false)
-const isTradeIn = ref(false)
-const tradeInAmount = ref(0)
-const tradeInAccountId = ref(null)
-const tradeInType = ref('')
-const tradeInRemark = ref('')
-const isDepositMode = ref(false)
-const depositAmount = ref(0)
-const wipeZeroAmount = ref(0) // 手动抹零金额
-const isBossCustomer = ref(false)
-const orderType = ref(1)
-
 const originalTotal = computed(() => {
   return cart.value.reduce((sum, item) => sum + (item.isGift ? 0 : (item.price ?? 0) * item.quantity), 0)
 })
@@ -2031,7 +2013,7 @@ const totalPayable = computed(() => {
 
 // 自动计算默认定金：50% 并取整 (如 4329 -> 2000)
 watch([isDepositMode, totalPayable], ([newMode, newTotal]) => {
-  if (newMode) {
+  if (newMode && canCheckout.value) {
     const half = newTotal * 0.5
     if (half >= 1000) {
       depositAmount.value = Math.floor(half / 500) * 500
@@ -2132,13 +2114,13 @@ const handleWipeZero = () => {
 }
 
 watch(paymentMethod, (newVal) => {
-  if (newVal === 4 && mixedPaymentTotal.value === 0) {
+  if (canCheckout.value && newVal === 4 && mixedPaymentTotal.value === 0) {
     mixedPaymentAmounts.value = { 1: Number(mixedPaymentTarget.value.toFixed(2)), 2: 0, 3: 0, 5: 0 }
   }
 })
 
 watch(mixedPaymentTarget, (newTotal) => {
-  if (paymentMethod.value === 4 && mixedPaymentTotal.value === 0) {
+  if (canCheckout.value && paymentMethod.value === 4 && mixedPaymentTotal.value === 0) {
     mixedPaymentAmounts.value = { 1: Number(newTotal.toFixed(2)), 2: 0, 3: 0, 5: 0 }
   }
 })
@@ -2199,8 +2181,8 @@ onUnmounted(() => {
 })
 
 const handleCheckout = async () => {
+  if (!canCheckout.value) return ElMessage.warning(missingPrice.value ? '请填写每件非赠品的成交单价' : '请先选择商品')
   if (!ensureCheckedInBeforeCheckout()) return
-  if (cart.value.some(item => !item.isGift && !(item.price > 0))) return ElMessage.warning('请填写每件非赠品的成交单价')
   if (!customerName.value) return ElMessage.warning('请输入客户姓名')
   if (useBackdate.value && !backdateTime.value) return ElMessage.warning('请选择补录的开单时间，或关闭补录开关')
   if (useBackdate.value && dayjs(backdateTime.value).isAfter(dayjs())) {
@@ -2248,37 +2230,15 @@ const handleCheckout = async () => {
       discount_amount: wipeZeroAmount.value,
       order_type: orderType.value,
       order_time: useBackdate.value && backdateTime.value ? dayjs(backdateTime.value).format('YYYY-MM-DD HH:mm') : undefined,
-      client_request_id: clientRequestId
+      client_request_id: clientRequestId.value
     }
     const res = await createOrderApi(payload)
     if (res.data.code === 200) {
       ElMessage.success('开单成功！')
-      cart.value = []
-      // 购物车已清空，下一单使用新的幂等键
-      clientRequestId = newClientRequestId()
-      customerName.value = ''
-      customerPhone.value = ''
-      customerAddress.value = ''
-      referrerName.value = ''
-      isSubsidized.value = false
-      isTradeIn.value = false
-      useBackdate.value = false
-      backdateTime.value = ''
-      tradeInAmount.value = 0
-      tradeInAccountId.value = null
-      tradeInType.value = ''
-      tradeInRemark.value = ''
-      orderType.value = 1
-      wipeZeroAmount.value = 0
-      isDepositMode.value = false
-      depositAmount.value = 0
-      isBossCustomer.value = false
-      paymentMethod.value = 1
-      mixedPaymentAmounts.value = { 1: 0, 2: 0, 3: 0, 5: 0 }
-      deliveryMethod.value = 4
-      activeCheckoutSection.value = 'customer'
+      checkout.clearCart()
       drawerVisible.value = false
       fetchProducts()
+      fetchTodayTodo()
     }
   } catch (err) {
     if (err !== 'cancel') {
@@ -2352,7 +2312,8 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.checkout-strip { bottom: calc(48px + env(safe-area-inset-bottom)); }
+.price-input :deep(.el-input__wrapper) { min-height: 44px; font-size: 16px; }
+.checkout-strip { bottom: calc(68px + env(safe-area-inset-bottom)); }
 
 .no-scrollbar {
   -ms-overflow-style: none;

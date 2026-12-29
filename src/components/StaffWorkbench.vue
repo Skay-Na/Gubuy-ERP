@@ -1,5 +1,6 @@
 <script setup>
 import { ref } from 'vue'
+import { List, ChatDotRound, ShoppingCart, Box, TrendCharts } from '@element-plus/icons-vue'
 import request from '../utils/request'
 import FollowupPanel from './FollowupPanel.vue'
 
@@ -30,11 +31,11 @@ function showTodoOrders(type) {
 
 <template>
   <nav class="work-nav" aria-label="员工工作台">
-    <button @click="todoVisible = true">今日待办</button>
-    <button @click="followupsVisible = true">客户跟进</button>
-    <button @click="emit('checkout')">销售开单</button>
-    <button @click="emit('inventory')">库存盘点</button>
-    <button @click="showPerformance">个人业绩</button>
+    <button @click="todoVisible = true"><el-icon size="23"><List /></el-icon>今日待办</button>
+    <button @click="followupsVisible = true"><el-icon size="23"><ChatDotRound /></el-icon>客户跟进</button>
+    <button @click="emit('checkout')"><el-icon size="23"><ShoppingCart /></el-icon>销售开单</button>
+    <button @click="emit('inventory')"><el-icon size="23"><Box /></el-icon>库存盘点</button>
+    <button @click="showPerformance"><el-icon size="23"><TrendCharts /></el-icon>个人业绩</button>
   </nav>
   <el-drawer v-model="todoVisible" title="今日待办" size="min(100%, 420px)">
     <div class="todo-list">
@@ -45,7 +46,7 @@ function showTodoOrders(type) {
       <el-button @click="showTodoOrders('pending_install')">待安装</el-button>
     </div>
   </el-drawer>
-  <el-drawer v-model="followupsVisible" title="客户跟进" size="min(100%, 520px)" destroy-on-close>
+  <el-drawer v-model="followupsVisible" class="staff-followups" title="客户跟进" size="min(100%, 520px)" destroy-on-close>
     <FollowupPanel staff />
   </el-drawer>
   <el-drawer v-model="performanceVisible" title="今日个人业绩" size="min(100%, 420px)">
@@ -63,9 +64,20 @@ function showTodoOrders(type) {
 <style scoped>
 .todo-list { display: grid; gap: 10px; padding: 14px; }
 .todo-list button { margin: 0; min-height: 44px; }
-.el-drawer :deep(.cases) { padding: 12px; }
-.work-nav { position: fixed; bottom: 0; left: 0; width: 100%; display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); background: white; padding-bottom: env(safe-area-inset-bottom); z-index: 40; }
-.work-nav button { min-height: 48px; font-size: 13px; font-weight: 600; color: #443087; border: 0; background: #f6f6fc; }
-.work-nav button:active { background: #e9e4ff; }
-
+:global(.staff-followups .el-drawer__header) { padding: 12px 16px !important; }
+:global(.staff-followups .el-drawer__body) { padding: 12px 16px max(24px, env(safe-area-inset-bottom)) !important; }
+:global(.staff-followups .el-drawer__close-btn) { width: 44px; height: 44px; }
+.work-nav {
+  position: fixed; bottom: 0; left: 0; width: 100%; z-index: 40;
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+  background: white; padding-bottom: env(safe-area-inset-bottom);
+  box-shadow: 0 -1px 0 #ece9f7;
+}
+.work-nav button {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 4px; height: 68px; font-size: clamp(13px, 3.8vw, 15px); font-weight: 600;
+  color: #443087; border: 0; background: #f6f6fc; touch-action: manipulation;
+}
+.work-nav button:nth-child(3) { color: #fff; background: #6248c8; }
+.work-nav button:active { background: #e9e4ff; color: #443087; }
 </style>
