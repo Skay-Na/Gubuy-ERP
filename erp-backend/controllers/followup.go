@@ -59,28 +59,33 @@ func followupClosed(stage string) bool {
 	return stage == "完成" || stage == "不再需要" || stage == "待核实"
 }
 
+func renovationItems(tx *gorm.DB) *gorm.DB {
+	return tx.Table("order_items AS i").Joins("JOIN products p ON p.id=i.product_id").
+		Joins("JOIN categories c ON c.id=p.category_id").Joins("LEFT JOIN categories parent ON parent.id=c.parent_id").
+		Where("i.is_gift=? AND (c.name IN ? OR parent.name IN ?)", false, renovationCategories, renovationCategories)
+}
+
 func registerFollowup(tx *gorm.DB, order models.Order, actor string) error {
 	var count int64
-	err := tx.Table("order_items AS i").Joins("JOIN products p ON p.id=i.product_id").
-		Joins("JOIN categories c ON c.id=p.category_id").Joins("LEFT JOIN categories parent ON parent.id=c.parent_id").
-		Where("i.order_id=? AND i.is_gift=? AND (c.name IN ? OR parent.name IN ?)", order.ID, false, renovationCategories, renovationCategories).
-		Count(&count).Error
+	err := renovationItems(tx).Where("i.order_id=?", order.ID).Count(&count).Error
 	if err != nil || count == 0 {
 		return err
 	}
+	return addFollowupSource(tx, order, actor, false)
+}
+
+func addFollowupSource(tx *gorm.DB, order models.Order, actor string, historical bool) error {
 	rule, err := followupRule(tx)
 	if err != nil {
 		return err
 	}
-	owner := order.RegisteredByID
-	if owner == nil {
-		owner = order.EmployeeID
-	}
 	file := models.Followup{CustomerKey: followupKey(order), CustomerName: order.CustomerName, Phone: order.CustomerPhone, Stage: "待定",
 		Due:       order.CreatedAt.In(reportZone).AddDate(0, 0, rule.FirstDays).Format(time.DateOnly),
 		SecondDue: order.CreatedAt.In(reportZone).AddDate(0, 0, rule.SecondDays).Format(time.DateOnly)}
-	if owner != nil {
-		file.OwnerID = *owner
+	if order.RegisteredByID != nil {
+		file.OwnerID = *order.RegisteredByID
+	} else if order.EmployeeID != nil {
+		file.OwnerID = *order.EmployeeID
 	}
 	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&file).Error; err != nil {
 		return err
@@ -89,14 +94,23 @@ func registerFollowup(tx *gorm.DB, order models.Order, actor string) error {
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("customer_key = ?", file.CustomerKey).First(&current).Error; err != nil {
 		return err
 	}
-	if followupClosed(current.Stage) {
+	if !historical && followupClosed(current.Stage) {
 		current.Stage, current.Due, current.SecondDue, current.OwnerID = file.Stage, file.Due, file.SecondDue, file.OwnerID
+	}
+	if current.Due != "" {
+		if err := assignFollowupOwner(tx, &current, actor); err != nil {
+			return err
+		}
 	}
 	current.Revision++
 	if err := tx.Save(&current).Error; err != nil {
 		return err
 	}
-	return tx.Create(&models.FollowupEvent{FollowupID: current.ID, Kind: "成交", Actor: actor, OwnerID: current.OwnerID, SourceOrderID: &order.ID, OrderNo: order.OrderNo, Due: current.Due}).Error
+	kind := "成交"
+	if historical {
+		kind = "历史成交"
+	}
+	return tx.Create(&models.FollowupEvent{FollowupID: current.ID, Kind: kind, Actor: actor, OwnerID: current.OwnerID, SourceOrderID: &order.ID, OrderNo: order.OrderNo, Due: current.Due}).Error
 }
 
 var renovationCategories = []string{"中央空调", "风管机", "壁挂炉"}

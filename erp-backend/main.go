@@ -35,6 +35,9 @@ func main() {
 	}
 	// 1. 初始化数据库
 	config.InitDB()
+	if err := controllers.BackfillFollowups(config.DB); err != nil {
+		log.Printf("历史装修客户建档失败，事务已回滚：%v", err)
+	}
 	controllers.StartMonthlyReports(config.DB)
 	controllers.StartMonthEndStocktake(config.DB)
 	runtimeEnabled := os.Getenv("AGENT_RUNTIME_ENABLED") == "1"
