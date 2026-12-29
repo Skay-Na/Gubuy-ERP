@@ -149,15 +149,15 @@
               </div>
             </div>
 
-            <div class="flex items-center gap-1 cursor-pointer text-slate-600 hover:text-blue-600 transition-colors" @click="openInventoryPage">
+            <div class="hidden md:flex items-center gap-1 cursor-pointer text-slate-600 hover:text-blue-600 transition-colors" @click="openInventoryPage">
               <el-icon size="18" class="md:size-[20px]"><Box /></el-icon>
               <span class="text-xs md:text-sm font-bold">库管</span>
             </div>
-            <div class="flex items-center gap-1 cursor-pointer text-slate-600 hover:text-blue-600 transition-colors" @click="openOrdersDrawer">
+            <div class="hidden md:flex items-center gap-1 cursor-pointer text-slate-600 hover:text-blue-600 transition-colors" @click="openOrdersDrawer">
               <el-icon size="18" class="md:size-[20px]"><List /></el-icon>
               <span class="text-xs md:text-sm font-bold">订单</span>
             </div>
-            <div class="flex items-center gap-1 cursor-pointer text-slate-400 hover:text-red-500 transition-colors" @click="logout">
+            <div class="hidden md:flex items-center gap-1 cursor-pointer text-slate-400 hover:text-red-500 transition-colors" @click="logout">
               <el-icon size="18" class="md:size-[20px]"><SwitchButton /></el-icon>
               <span class="text-xs md:text-sm font-bold">退出</span>
             </div>
@@ -314,6 +314,19 @@
         </div>
       </div>
 
+      <MobileTabs staff class="fixed inset-x-0 bottom-0 z-40" @select="selectStaffTab(router, $event)" />
+      <el-drawer v-model="profileVisible" direction="btt" size="auto" title="我的">
+        <div class="space-y-4 pb-6">
+          <strong>{{ currentEmployee.name }}</strong>
+          <p>{{ todayAttendance?.check_out ? '已下班' : todayAttendance?.check_in ? '已上班' : '尚未打卡' }}</p>
+          <div class="grid grid-cols-3 gap-2 text-sm text-indigo-700">
+            <button class="min-h-[48px] rounded-xl bg-indigo-50" @click="openWorkbench('todo')">今日待办</button>
+            <button class="min-h-[48px] rounded-xl bg-indigo-50" @click="openWorkbench('followups')">客户跟进</button>
+            <button class="min-h-[48px] rounded-xl bg-indigo-50" @click="openWorkbench('performance')">个人业绩</button>
+          </div>
+          <button type="button" class="w-full rounded-xl bg-red-50 text-red-600 min-h-[48px]" @click="logout">退出登录</button>
+        </div>
+      </el-drawer>
       <!-- 底部吸底结算条：增加安全区域适配 -->
       <div class="checkout-strip fixed left-0 w-full bg-white/90 backdrop-blur-md shadow-[0_-4px_20px_rgba(0,0,0,0.1)] px-4 pt-2 pb-[calc(8px+env(safe-area-inset-bottom,0px))] z-40 flex justify-between items-center border-t border-slate-100">
         <div class="flex items-center gap-3 cursor-pointer py-1" @click="openDrawer">
@@ -335,18 +348,18 @@
         </div>
       </div>
 
-      <StaffWorkbench :employee-id="currentEmployee.id" :pending-count="todoPendingBalanceCount"
+      <StaffWorkbench ref="workbench" :employee-id="currentEmployee.id" :pending-count="todoPendingBalanceCount"
         @checkout="openDrawer" @inventory="openInventoryPage" @orders="showTodoOrders" />
       <el-drawer v-model="drawerVisible" direction="rtl" :size="isMobile ? '100%' : '500px'" :show-close="false">
         <template #header>
           <div class="flex items-center justify-between px-4 py-3 border-b border-slate-100 bg-white">
-            <div class="flex items-center gap-2 cursor-pointer p-1 -ml-1" @click="drawerVisible = false">
-              <el-icon size="20" class="text-slate-900"><Back /></el-icon>
-              <span class="text-base font-black text-slate-900 tracking-tight">购物车与结算</span>
-            </div>
-            <div class="p-2 -mr-2 cursor-pointer flex items-center justify-center" @click="drawerVisible = false">
-              <el-icon size="22" class="text-slate-400 hover:text-slate-600"><Close /></el-icon>
-            </div>
+            <button type="button" class="flex min-h-[44px] items-center gap-1 text-indigo-600" @click="drawerVisible = false">
+              <el-icon size="20"><Back /></el-icon>返回
+            </button>
+            <span class="font-bold text-slate-900">购物车与结算</span>
+            <button type="button" data-back-close aria-label="关闭结算" class="w-11 h-11 flex items-center justify-center" @click="drawerVisible = false">
+              <el-icon size="22"><Close /></el-icon>
+            </button>
           </div>
         </template>
         <div class="h-full flex flex-col">
@@ -722,7 +735,7 @@
       <template #header>
         <div class="staff-orders-header">
           <span>订单查询与追踪</span>
-          <button type="button" class="staff-orders-close" aria-label="关闭订单查询与追踪" @click="ordersDrawerVisible = false">×</button>
+          <button type="button" data-back-close class="staff-orders-close" aria-label="关闭订单查询与追踪" @click="ordersDrawerVisible = false">×</button>
         </div>
       </template>
       <div v-loading="ordersLoading" class="relative h-full min-w-0 flex flex-col bg-slate-50">
@@ -812,14 +825,14 @@
 
     <!-- 移动端专用：全屏品类导航 (Native Mobile Style) -->
     <transition name="el-zoom-in-bottom">
-      <div v-if="isMobile && categoryDialogVisible" class="fixed inset-0 z-[2000] bg-white flex flex-col overflow-hidden w-screen h-screen">
+      <div data-back-layer v-if="isMobile && categoryDialogVisible" class="fixed inset-0 z-[2000] bg-white flex flex-col overflow-hidden w-screen h-screen">
         <!-- Mobile Header -->
         <div class="px-4 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
           <div class="flex items-center gap-2">
             <div class="w-1.5 h-5 bg-blue-600 rounded-full"></div>
             <span class="text-xl font-black text-slate-800">全部分类</span>
           </div>
-          <el-icon size="24" class="text-slate-400" @click="categoryDialogVisible = false"><Close /></el-icon>
+          <el-icon size="24" class="text-slate-400" data-back-close @click="categoryDialogVisible = false"><Close /></el-icon>
         </div>
 
         <!-- Mobile Search Bar -->
@@ -1265,7 +1278,7 @@
     <!-- 强制上班打卡弹窗 -->
     <el-dialog
       v-model="forceCheckInVisible"
-      width="360px"
+      width="min(360px, 94vw)"
       center
       :show-close="false"
       :close-on-click-modal="false"
@@ -1300,7 +1313,11 @@
 import { storeToRefs } from 'pinia'
 import { useStaffCartStore } from '../store/cart'
 import StaffWorkbench from '../components/StaffWorkbench.vue'
-import { ref, computed, onMounted, onUnmounted, watch, nextTick, markRaw } from 'vue'
+import MobileTabs from '../components/MobileTabs.vue'
+import { staffAction, selectStaffTab, endStaffSession } from '../router/staffTabs'
+import { onReturn } from '../router/onReturn'
+
+import { ref, computed, onActivated, onMounted, onUnmounted, watch, nextTick, markRaw } from 'vue'
 import { useRouter } from 'vue-router'
 import { Search, ShoppingCart, Delete, Switch, Plus, Back, List, SwitchButton, Shop, Box, Cloudy, CreditCard, OfficeBuilding, Wallet, Close, Lightning, Menu, Calendar, Refresh , Document, Star, Money, User, Promotion, WarningFilled} from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -1369,6 +1386,7 @@ const pin = ref('')
 const verifying = ref(false)
 
 const resetTerminalSession = () => {
+  const wasSignedIn = !!currentEmployee.value
   currentEmployee.value = null
   selectedEmployee.value = null
   pin.value = ''
@@ -1381,6 +1399,7 @@ const resetTerminalSession = () => {
   forceCheckInVisible.value = false
   localStorage.removeItem('pos_current_employee')
   localStorage.removeItem('pos_token')
+  if (wasSignedIn) endStaffSession(router)
 }
 
 const isTokenExpired = (token) => {
@@ -1530,6 +1549,8 @@ const installerOptions = computed(() => {
 })
 
 function showTodoOrders(type) {
+  orderSearchKeyword.value = ''
+  expandedOrderId.value = null
   orderStatusFilter.value = '1'
   orderTypeFilter.value = ''
   paymentFilter.value = type === 'payment' ? '1' : ''
@@ -1537,10 +1558,30 @@ function showTodoOrders(type) {
   openOrdersDrawer()
 }
 
+const workbench = ref(null)
+function openWorkbench(key) {
+  profileVisible.value = false
+  workbench.value.openPanel(key)
+}
+const profileVisible = ref(false)
+function showStaffAction() {
+  if (!currentEmployee.value || router.currentRoute.value.name !== 'StaffTerminal') return
+  const id = staffAction.value
+  staffAction.value = ''
+  if (id === 'orders') openOrdersDrawer()
+  if (id === 'profile') profileVisible.value = true
+}
+watch(staffAction, showStaffAction)
+// Finish the inventory history traversal before opening a new overlay.
+let actionTimer
+onActivated(() => { actionTimer = setTimeout(showStaffAction, 0) })
+onUnmounted(() => clearTimeout(actionTimer))
+onReturn(() => {
+  if (currentEmployee.value) fetchProducts()
+})
+
 const openOrdersDrawer = () => {
   ordersDrawerVisible.value = true
-  expandedOrderId.value = null
-  orderSearchKeyword.value = ''
   fetchMyOrders()
 }
 
@@ -2152,34 +2193,6 @@ const ensureCheckedInBeforeCheckout = () => {
   return true
 }
 
-// 处理物理返回键/手势返回：拦截并关闭结算抽屉
-let isInternalBack = false
-const handlePopState = () => {
-  if (drawerVisible.value) {
-    isInternalBack = true
-    drawerVisible.value = false
-  }
-}
-
-watch(drawerVisible, (newVal) => {
-  if (newVal) {
-    window.history.pushState({ drawer: 'checkout' }, '')
-  } else {
-    if (!isInternalBack && window.history.state?.drawer === 'checkout') {
-      window.history.back()
-    }
-    isInternalBack = false
-  }
-})
-
-onMounted(() => {
-  window.addEventListener('popstate', handlePopState)
-})
-
-onUnmounted(() => {
-  window.removeEventListener('popstate', handlePopState)
-})
-
 const handleCheckout = async () => {
   if (!canCheckout.value) return ElMessage.warning(missingPrice.value ? '请填写每件非赠品的成交单价' : '请先选择商品')
   if (!ensureCheckedInBeforeCheckout()) return
@@ -2254,7 +2267,6 @@ onMounted(() => {
   // 响应式监听
   checkMobile()
   window.addEventListener('resize', checkMobile)
-  window.addEventListener('popstate', handlePopState)
   startActivityWatch()
 
   // 恢复登录状态
@@ -2304,7 +2316,6 @@ const startActivityWatch = () => {
 
 onUnmounted(() => {
   window.removeEventListener('resize', checkMobile)
-  window.removeEventListener('popstate', handlePopState)
   window.removeEventListener('pos-auth-expired', resetTerminalSession)
   if (productSearchTimer) clearTimeout(productSearchTimer)
   if (idleCheckTimer) { clearInterval(idleCheckTimer); idleCheckTimer = null }
@@ -2314,6 +2325,9 @@ onUnmounted(() => {
 <style scoped>
 .price-input :deep(.el-input__wrapper) { min-height: 44px; font-size: 16px; }
 .checkout-strip { bottom: calc(68px + env(safe-area-inset-bottom)); }
+@media (max-width: 767px) {
+  .checkout-strip { bottom: var(--tabs-height); padding-bottom: 8px; }
+}
 
 .no-scrollbar {
   -ms-overflow-style: none;

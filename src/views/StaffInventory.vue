@@ -1,8 +1,9 @@
 <template>
-  <div class="min-h-screen space-y-4 pb-8 md:space-y-6">
+  <div class="h-[100dvh] overflow-y-auto space-y-4 pb-[calc(var(--tabs-height)+24px)] md:pb-8 md:space-y-6">
+    <MobileTabs staff class="fixed inset-x-0 bottom-0 z-40" @select="selectStaffTab(router, $event)" />
     <header class="flex flex-col gap-3 rounded-2xl bg-white p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between md:p-6">
       <div class="flex items-center gap-3">
-        <el-button circle :icon="ArrowLeft" aria-label="返回收银终端" @click="router.push('/terminal')" />
+        <el-button class="!min-h-[44px]" :icon="ArrowLeft" aria-label="返回收银终端" @click="goBack">返回</el-button>
         <div>
           <h1 class="text-xl font-black text-slate-900 md:text-2xl">库管</h1>
           <p class="mt-1 text-xs text-slate-400">通过纸质盲盘单清点门店与云仓实物库存</p>
@@ -348,7 +349,17 @@
 </template>
 
 <script setup>
+import MobileTabs from '../components/MobileTabs.vue'
+import { selectStaffTab } from '../router/staffTabs'
+import { onReturn } from '../router/onReturn'
+onReturn(() => {
+  if (!localStorage.getItem('pos_token')) return router.replace('/terminal')
+  fetchProducts()
+  fetchLogs()
+  refreshApplications()
+})
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { mobileBack } from '../router/mobileBack.mjs'
 import { useRouter } from 'vue-router'
 import { ArrowLeft, Search, User } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -367,6 +378,7 @@ import StocktakeBatchManager from '../components/inventory/StocktakeBatchManager
 import { buildCategoryTree } from '../utils/categories'
 
 const router = useRouter()
+const goBack = () => mobileBack(router, window.history.state?.back)
 const currentEmployee = ref(null)
 const activeTab = ref('stocktake')
 const blindStockMode = ref(true)

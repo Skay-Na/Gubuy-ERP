@@ -280,7 +280,7 @@
     </el-card>
 
     <!-- Mobile FAB -->
-    <div class="md:hidden fixed bottom-6 right-6 z-50">
+    <div class="md:hidden fixed bottom-[calc(var(--tabs-height)+16px)] right-6 z-50">
       <el-button type="primary" circle size="large" class="!w-12 !h-12 shadow-lg shadow-blue-300" @click="openAddDialog">
         <el-icon size="24"><Plus /></el-icon>
       </el-button>
@@ -817,6 +817,11 @@
 </template>
 
 <script setup>
+import { onReturn } from '../router/onReturn'
+onReturn(() => {
+  fetchCategories()
+  fetchProducts()
+})
 import { ref, onMounted, onUnmounted, reactive, computed } from 'vue'
 import { Plus, Search, ArrowDown, Calendar, Lightning, Setting, MagicStick, InfoFilled, Download, MoreFilled, Edit, Box, Menu, Files, Coin, Delete } from '@element-plus/icons-vue'
 import {

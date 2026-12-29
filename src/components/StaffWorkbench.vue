@@ -27,6 +27,13 @@ function showTodoOrders(type) {
   todoVisible.value = false
   emit('orders', type)
 }
+
+function openPanel(key) {
+  if (key === 'todo') todoVisible.value = true
+  if (key === 'followups') followupsVisible.value = true
+  if (key === 'performance') showPerformance()
+}
+defineExpose({ openPanel })
 </script>
 
 <template>
@@ -80,4 +87,5 @@ function showTodoOrders(type) {
 }
 .work-nav button:nth-child(3) { color: #fff; background: #6248c8; }
 .work-nav button:active { background: #e9e4ff; color: #443087; }
+@media (max-width: 767px) { .work-nav { display: none; } }
 </style>
