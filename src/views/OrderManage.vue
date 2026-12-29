@@ -918,6 +918,20 @@
 
 <script setup>
 import PeriodSelect from '../components/PeriodSelect.vue'
+import { onReturn } from '../router/onReturn'
+onReturn(() => {
+  const tab = route.query.tab
+  const orderType = String(route.query.order_type || '')
+  if (filterTabs.some(item => item.value === tab) && activeTab.value !== tab) {
+    activeTab.value = tab
+    currentPage.value = 1
+  }
+  if (['1', '2'].includes(orderType) && selectedOrderType.value !== orderType) {
+    selectedOrderType.value = orderType
+    currentPage.value = 1
+  }
+  if (!route.query.order_no) fetchOrders(false, true)
+})
 import { ref, onMounted, onUnmounted, computed, nextTick, watch, h } from 'vue'
 import { useRoute } from 'vue-router'
 import {
@@ -1132,11 +1146,15 @@ const fetchCategories = async () => {
   }
 }
 
-const fetchOrders = async (append = false) => {
+const fetchOrders = async (append = false, restore = false) => {
   loading.value = true
   if (append) loadingMore.value = true
   try {
     const params = buildOrderQueryParams()
+    if (restore && isMobileView.value && currentPage.value > 1) {
+      params.page = 1
+      params.page_size = currentPage.value * pageSize.value
+    }
 
     const res = await fetchOrdersApi(params)
     if (res.data.code === 200) {
@@ -1811,7 +1829,7 @@ onMounted(async () => {
 })
 
 watch(() => route.query.order_no, (orderNo, previousOrderNo) => {
-	if (orderNo && orderNo !== previousOrderNo) openLinkedOrder(orderNo)
+	if (route.name === 'OrderManage' && orderNo && orderNo !== previousOrderNo) openLinkedOrder(orderNo)
 })
 
 onUnmounted(() => {

@@ -27,6 +27,7 @@ const routes = [
       },
       {
         path: 'products',
+        props: route => ({ workspaceRoute: route }),
         component: () => import('../views/ProductWorkspace.vue'),
         meta: { title: '商品管理' },
         children: [

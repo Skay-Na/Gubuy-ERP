@@ -4,7 +4,7 @@
     <product-grid ref="productGridRef" class="flex-1" />
 
     <!-- 底部吸底结算条 -->
-    <div class="fixed bottom-0 left-0 w-full bg-white shadow-[0_-4px_15px_rgba(0,0,0,0.05)] px-4 pt-2 pb-[env(safe-area-inset-bottom,8px)] z-40 flex justify-between items-center transition-all duration-300">
+    <div class="fixed bottom-[var(--tabs-height)] md:bottom-0 left-0 w-full bg-white shadow-[0_-4px_15px_rgba(0,0,0,0.05)] px-4 pt-2 pb-2 md:pb-[env(safe-area-inset-bottom,8px)] z-40 flex justify-between items-center transition-all duration-300">
       <div class="flex items-center gap-3 cursor-pointer" @click="openDrawer">
         <el-badge :value="cartStore.cart.length" :hidden="cartStore.cart.length === 0" class="flex" type="danger">
           <div class="bg-indigo-100 p-2.5 rounded-full text-indigo-600">
@@ -32,13 +32,13 @@
     >
       <template #header>
         <div class="flex items-center justify-between px-4 py-3 border-b border-slate-100 bg-white">
-          <div class="flex items-center gap-2 cursor-pointer p-1 -ml-1" @click="drawerVisible = false">
+          <button type="button" data-back-close class="flex min-h-[44px] items-center gap-2 text-indigo-600" @click="drawerVisible = false">
             <el-icon size="20" class="text-slate-900"><Back /></el-icon>
-            <span class="text-base font-black text-slate-900 tracking-tight">购物车与结算</span>
-          </div>
-          <div class="p-2 -mr-2 cursor-pointer flex items-center justify-center" @click="drawerVisible = false">
+            返回</button>
+          <span class="font-bold">购物车与结算</span>
+          <button type="button" aria-label="关闭结算" class="w-11 h-11 flex items-center justify-center" @click="drawerVisible = false">
             <el-icon size="22" class="text-slate-400 hover:text-slate-600"><Close /></el-icon>
-          </div>
+          </button>
         </div>
       </template>
 
@@ -56,7 +56,11 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { onReturn } from '../router/onReturn'
+onReturn(() => {
+  productGridRef.value?.fetchProducts()
+})
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { ShoppingCart, Back, Close } from '@element-plus/icons-vue'
 import ProductGrid from './cashier/ProductGrid.vue'
 import CheckoutPanel from './cashier/CheckoutPanel.vue'
@@ -78,12 +82,10 @@ const handleResize = () => {
 
 onMounted(() => {
   window.addEventListener('resize', handleResize)
-  window.addEventListener('popstate', handlePopState)
 })
 
 onUnmounted(() => {
   window.removeEventListener('resize', handleResize)
-  window.removeEventListener('popstate', handlePopState)
 })
 
 const originalTotal = computed(() => {
@@ -107,25 +109,6 @@ const handleCheckoutSuccess = (receipt) => {
   }
 }
 
-// 适配返回手势
-let isInternalBack = false
-const handlePopState = () => {
-  if (drawerVisible.value) {
-    isInternalBack = true
-    drawerVisible.value = false
-  }
-}
-
-watch(drawerVisible, (newVal) => {
-  if (newVal) {
-    window.history.pushState({ drawer: 'checkout' }, '')
-  } else {
-    if (!isInternalBack && window.history.state?.drawer === 'checkout') {
-      window.history.back()
-    }
-    isInternalBack = false
-  }
-})
 </script>
 
 <style>

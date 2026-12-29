@@ -1,4 +1,8 @@
 <script setup>
+import { onReturn } from '../../router/onReturn'
+onReturn(() => {
+  refresh()
+})
 import { computed, onMounted, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
 import { Refresh, Right, TrendCharts, Coin, Wallet, Money, Histogram } from '@element-plus/icons-vue'

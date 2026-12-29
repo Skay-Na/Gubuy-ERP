@@ -1,3 +1,4 @@
+import { installLayers } from './router/layers'
 import { createApp } from 'vue'
 import App from './App.vue'
 import router from './router'
@@ -27,4 +28,5 @@ app.use(ElementPlus, {
 })
 
 document.documentElement.classList.add('soft')
+installLayers(router)
 app.mount('#app')

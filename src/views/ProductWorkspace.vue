@@ -1,4 +1,6 @@
 <script setup>
+// Keep the child route stable while this workspace is cached behind another tab.
+defineProps({ workspaceRoute: Object })
 const sections = [
   {
     label: '商品档案',
@@ -33,7 +35,7 @@ const sections = [
       </RouterLink>
     </nav>
 
-    <RouterView />
+    <RouterView :route="workspaceRoute" />
   </section>
 </template>
 

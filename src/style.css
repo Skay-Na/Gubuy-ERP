@@ -125,3 +125,5 @@ body {
   font-weight: 800;
   letter-spacing: 0.16em;
 }
+
+:root { --tabs-height: calc(56px + env(safe-area-inset-bottom, 0px)); }
